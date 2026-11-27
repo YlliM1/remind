@@ -1,0 +1,359 @@
+#!/usr/bin/env node
+import { parseArgs, type ParseArgsConfig } from 'node:util';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ExitCode, RemindError, usage, invalid } from '../core/errors.js';
+import { detectGit, currentRepoRoot } from '../core/git.js';
+import {
+  addTask, cancelTask, completeTask, queryTasks, removeTask, reopenTask, requireTask,
+  rescheduleTask, snoozeTask, toView, type ListOptions, type TaskView,
+} from '../core/tasks.js';
+import {
+  formatHuman, formatRelative, localTimeZone, nowInfo, parseTimeInput, resolveLocalWallTime, toLocalIso,
+} from '../core/time.js';
+import { openDb, type DB } from '../storage/db.js';
+import type { TaskRow } from '../storage/repo.js';
+import { dbPath } from '../platform/paths.js';
+import { runDoctor } from '../platform/doctor.js';
+import { NotifySendNotifier, optionsFromEnv } from '../notifier/notify-send.js';
+import { tick } from '../scheduler/tick.js';
+import { checkLine, dim, taskDetail, taskLine, where, whenText } from './format.js';
+
+const HELP = `remind — local, context-aware reminders for developers
+
+Usage: remind <command> [options]   (every command accepts --json)
+
+Commands:
+  add <title> [--at TIME] [--context TEXT] [--file-ref PATH]... [--project NAME]
+              [--branch NAME] [--commit SHA] [--repo-path DIR] [--no-git] [--cwd DIR]
+  list        [--status open|done|cancelled|all] [--project NAME] [--repo]
+              [--today] [--overdue] [--upcoming] [--from TIME] [--to TIME] [--limit N]
+  show <id>
+  done <id>...          reopen <id>...        cancel <id>...       delete <id>...
+  reschedule <id>... <TIME|none>
+  snooze <id>... <TIME>
+  due [--within +2h]    open tasks due now (or within a window)
+  now [--local YYYY-MM-DDTHH:MM]
+                        current local time, timezone and UTC offset; with --local,
+                        also the DST-correct ISO string for that local wall time
+  tick                  deliver due notifications (run by the systemd timer)
+  doctor [--no-notify]  check installation health
+
+TIME is either strict ISO 8601 with offset (2026-11-28T15:00:00+01:00) or relative:
++30m, +2h, +1d, +1w (d/w keep the local wall-clock time).
+
+Exit codes: 0 ok, 1 error, 2 bad usage/input, 3 not found, 4 invalid state, 5 environment.`;
+
+const COMMON = {
+  json: { type: 'boolean' },
+  quiet: { type: 'boolean', short: 'q' },
+  help: { type: 'boolean', short: 'h' },
+} as const satisfies ParseArgsConfig['options'];
+
+interface Ctx {
+  now: Date;
+  tz: string;
+  json: boolean;
+  quiet: boolean;
+  db: () => DB;
+}
+
+function nowFromEnv(): Date {
+  const fake = process.env.REMIND_FAKE_NOW; // test-only
+  if (fake) {
+    const d = new Date(fake);
+    if (Number.isNaN(d.getTime())) throw usage('invalid REMIND_FAKE_NOW');
+    return d;
+  }
+  return new Date();
+}
+
+function emit(ctx: Ctx, json: unknown, human: () => string | null): void {
+  if (ctx.json) process.stdout.write(JSON.stringify(json, null, 2) + '\n');
+  else if (!ctx.quiet) {
+    const h = human();
+    if (h !== null) process.stdout.write(h + '\n');
+  }
+}
+
+function parseId(s: string): number {
+  const m = /^#?(\d+)$/.exec(s.trim());
+  if (!m) throw usage(`invalid task id "${s}"`);
+  return Number(m[1]);
+}
+
+function parse<T extends NonNullable<ParseArgsConfig['options']>>(args: string[], options: T) {
+  try {
+    return parseArgs({ args, options: { ...COMMON, ...options }, allowPositionals: true, strict: true });
+  } catch (e) {
+    throw usage((e as Error).message);
+  }
+}
+
+type Handler = (args: string[], ctx: Ctx) => Promise<number> | number;
+
+/** Apply an operation to several ids; report per-id errors without aborting the rest. */
+function multi(
+  ctx: Ctx, ids: number[], verb: string,
+  op: (db: DB, id: number) => TaskRow,
+  humanFor: (v: TaskView) => string,
+): number {
+  if (!ids.length) throw usage(`${verb}: at least one task id is required`);
+  const tasks: TaskView[] = [];
+  const errors: { id: number; code: string; message: string }[] = [];
+  let exit: number = ExitCode.OK;
+  for (const id of ids) {
+    try {
+      tasks.push(toView(op(ctx.db(), id), ctx.now, ctx.tz));
+    } catch (e) {
+      if (!(e instanceof RemindError)) throw e;
+      errors.push({ id, code: e.code, message: e.message });
+      if (exit === ExitCode.OK) exit = e.exitCode;
+    }
+  }
+  if (ctx.json) emit(ctx, { ok: errors.length === 0, tasks, errors }, () => null);
+  else {
+    if (!ctx.quiet) for (const t of tasks) process.stdout.write(humanFor(t) + '\n');
+    for (const e of errors) process.stderr.write(`remind: ${e.message}\n`);
+  }
+  return exit;
+}
+
+/** For snooze/reschedule: trailing positional is the time, the rest are ids. */
+function splitIdsAndTime(pos: string[], verb: string): { ids: number[]; time: string } {
+  if (pos.length < 2) throw usage(`usage: remind ${verb} <id>... <TIME>`);
+  return { ids: pos.slice(0, -1).map(parseId), time: pos.at(-1)! };
+}
+
+const commands: Record<string, Handler> = {
+  async add(args, ctx) {
+    const { values: v, positionals } = parse(args, {
+      at: { type: 'string' }, due: { type: 'string' }, context: { type: 'string' },
+      'file-ref': { type: 'string', multiple: true }, project: { type: 'string' },
+      branch: { type: 'string' }, commit: { type: 'string' }, 'repo-path': { type: 'string' },
+      'no-git': { type: 'boolean' }, cwd: { type: 'string' },
+    });
+    const title = positionals.join(' ');
+    if (!title.trim()) throw usage('usage: remind add <title> [--at TIME] [--context TEXT] ...');
+    const at = v.at ?? v.due;
+    const due = at ? parseTimeInput(at, ctx.now, ctx.tz) : null;
+    if (due && due.getTime() < ctx.now.getTime() - 60_000) {
+      throw invalid(`time ${toLocalIso(due, ctx.tz)} is in the past`);
+    }
+    const cwd = v.cwd ? path.resolve(v.cwd) : process.cwd();
+    const g = v['no-git'] ? { repo_path: null, project_name: null, git_branch: null, git_commit: null } : detectGit(cwd);
+    const row = addTask(ctx.db(), {
+      title,
+      context: v.context ?? null,
+      fileRefs: v['file-ref'] ?? [],
+      due,
+      project: v.project ?? g.project_name,
+      repoPath: v['repo-path'] ? path.resolve(v['repo-path']) : g.repo_path,
+      branch: v.branch ?? g.git_branch,
+      commit: v.commit ?? g.git_commit,
+    }, ctx.now);
+    const t = toView(row, ctx.now, ctx.tz);
+    emit(ctx, { ok: true, task: t }, () => {
+      const w = where(t);
+      const when = t.due_at ? `due ${whenText(t, ctx.now, ctx.tz)} — ${t.due_local}` : 'no due date';
+      return `Added #${t.id} "${t.title}" — ${when}${w ? ` · ${w}` : ''}`;
+    });
+    return ExitCode.OK;
+  },
+
+  list(args, ctx) {
+    const { values: v } = parse(args, {
+      status: { type: 'string' }, project: { type: 'string' }, repo: { type: 'boolean' },
+      today: { type: 'boolean' }, overdue: { type: 'boolean' }, upcoming: { type: 'boolean' },
+      from: { type: 'string' }, to: { type: 'string' }, limit: { type: 'string' }, all: { type: 'boolean' },
+    });
+    const status = v.all ? 'all' : (v.status ?? 'open');
+    if (!['open', 'done', 'cancelled', 'all'].includes(status)) throw usage(`invalid --status "${status}"`);
+    const opts: ListOptions = { status: status as ListOptions['status'] };
+    if (v.project) opts.project = v.project;
+    if (v.repo) {
+      const root = currentRepoRoot(process.cwd());
+      if (!root) throw usage('--repo: current directory is not inside a git repository');
+      opts.repoPath = root;
+    }
+    if (v.today) opts.today = true;
+    if (v.overdue) opts.overdue = true;
+    if (v.upcoming) opts.upcoming = true;
+    if (v.from) opts.from = parseTimeInput(v.from, ctx.now, ctx.tz);
+    if (v.to) opts.to = parseTimeInput(v.to, ctx.now, ctx.tz);
+    if (v.limit) {
+      const n = Number(v.limit);
+      if (!Number.isInteger(n) || n < 1) throw usage('--limit must be a positive integer');
+      opts.limit = n;
+    }
+    const tasks = queryTasks(ctx.db(), opts, ctx.now, ctx.tz).map((t) => toView(t, ctx.now, ctx.tz));
+    emit(ctx, { ok: true, count: tasks.length, tasks }, () =>
+      tasks.length ? tasks.map((t) => taskLine(t, ctx.now, ctx.tz)).join('\n') : dim('No matching tasks.'));
+    return ExitCode.OK;
+  },
+
+  show(args, ctx) {
+    const { positionals } = parse(args, {});
+    if (positionals.length !== 1) throw usage('usage: remind show <id>');
+    const t = toView(requireTask(ctx.db(), parseId(positionals[0]!)), ctx.now, ctx.tz);
+    emit(ctx, { ok: true, task: t }, () => taskDetail(t, ctx.now, ctx.tz));
+    return ExitCode.OK;
+  },
+
+  done(args, ctx) {
+    const { positionals } = parse(args, {});
+    return multi(ctx, positionals.map(parseId), 'done', (db, id) => completeTask(db, id, ctx.now), (t) => `Done #${t.id} "${t.title}"`);
+  },
+
+  reopen(args, ctx) {
+    const { positionals } = parse(args, {});
+    return multi(ctx, positionals.map(parseId), 'reopen', (db, id) => reopenTask(db, id, ctx.now),
+      (t) => `Reopened #${t.id} "${t.title}" — ${whenText(t, ctx.now, ctx.tz)}`);
+  },
+
+  cancel(args, ctx) {
+    const { positionals } = parse(args, {});
+    return multi(ctx, positionals.map(parseId), 'cancel', (db, id) => cancelTask(db, id, ctx.now), (t) => `Cancelled #${t.id} "${t.title}"`);
+  },
+
+  delete(args, ctx) {
+    const { positionals } = parse(args, {});
+    return multi(ctx, positionals.map(parseId), 'delete', (db, id) => removeTask(db, id), (t) => `Deleted #${t.id} "${t.title}"`);
+  },
+
+  reschedule(args, ctx) {
+    const { positionals } = parse(args, {});
+    const { ids, time } = splitIdsAndTime(positionals, 'reschedule');
+    const when = time === 'none' ? null : parseTimeInput(time, ctx.now, ctx.tz);
+    if (when && when.getTime() <= ctx.now.getTime()) throw invalid(`time ${toLocalIso(when, ctx.tz)} is in the past`);
+    return multi(ctx, ids, 'reschedule', (db, id) => rescheduleTask(db, id, when, ctx.now),
+      (t) => `Rescheduled #${t.id} "${t.title}" — ${t.due_at ? `due ${whenText(t, ctx.now, ctx.tz)} — ${t.due_local}` : 'no due date'}`);
+  },
+
+  snooze(args, ctx) {
+    const { positionals } = parse(args, {});
+    const { ids, time } = splitIdsAndTime(positionals, 'snooze');
+    const until = parseTimeInput(time, ctx.now, ctx.tz);
+    return multi(ctx, ids, 'snooze', (db, id) => snoozeTask(db, id, until, ctx.now),
+      (t) => `Snoozed #${t.id} "${t.title}" until ${formatHuman(until, ctx.now, ctx.tz)} (${formatRelative(until, ctx.now)}) — ${t.snoozed_until_local}`);
+  },
+
+  due(args, ctx) {
+    const { values: v } = parse(args, { within: { type: 'string' } });
+    const to = v.within ? parseTimeInput(v.within, ctx.now, ctx.tz) : new Date(ctx.now.getTime() + 1);
+    const tasks = queryTasks(ctx.db(), { status: 'open', to }, ctx.now, ctx.tz).map((t) => toView(t, ctx.now, ctx.tz));
+    emit(ctx, { ok: true, count: tasks.length, tasks }, () =>
+      tasks.length ? tasks.map((t) => taskLine(t, ctx.now, ctx.tz)).join('\n') : dim('Nothing due.'));
+    return ExitCode.OK;
+  },
+
+  now(args, ctx) {
+    const { values: v } = parse(args, { local: { type: 'string' } });
+    const info = nowInfo(ctx.now, ctx.tz);
+    if (v.local) {
+      // Helper for assistants: attach the correct UTC offset (DST-aware) to a local wall time.
+      const resolved = resolveLocalWallTime(v.local, ctx.tz);
+      emit(ctx, { ok: true, ...info, resolved }, () =>
+        `${resolved.local_iso}  (${formatHuman(new Date(resolved.utc), ctx.now, ctx.tz)}, ${formatRelative(new Date(resolved.utc), ctx.now)})`);
+      return ExitCode.OK;
+    }
+    emit(ctx, { ok: true, ...info }, () => `${info.now_local}  ${info.weekday}  ${info.timezone} (UTC${info.utc_offset})`);
+    return ExitCode.OK;
+  },
+
+  async tick(args, ctx) {
+    parse(args, {});
+    const notifier = new NotifySendNotifier(optionsFromEnv());
+    const r = await tick({
+      db: ctx.db(),
+      notifier,
+      now: () => (process.env.REMIND_FAKE_NOW ? nowFromEnv() : new Date()),
+      tz: ctx.tz,
+      log: (m) => { if (!ctx.json && !ctx.quiet) process.stderr.write(`remind tick: ${m}\n`); },
+      unsafeNoLock: process.env.REMIND_UNSAFE_NO_LOCK === '1',
+    });
+    emit(ctx, { ok: true, ...r }, () => null);
+    // no-session / locked are normal outcomes: exit 0 so systemd doesn't flag the unit as failed.
+    return ExitCode.OK;
+  },
+
+  async doctor(args, ctx) {
+    const { values: v } = parse(args, { 'no-notify': { type: 'boolean' } });
+    let db: DB;
+    try {
+      db = ctx.db();
+    } catch (e) {
+      const checks = [{ name: 'database', status: 'fail', detail: `${dbPath()}: ${(e as Error).message}` }];
+      emit(ctx, { ok: false, checks }, () => checks.map((c) => checkLine(c as never)).join('\n'));
+      return ExitCode.ENVIRONMENT;
+    }
+    const checks = await runDoctor(db, ctx.now, { notify: !v['no-notify'] });
+    const ok = !checks.some((c) => c.status === 'fail');
+    emit(ctx, { ok, checks }, () => checks.map(checkLine).join('\n'));
+    return ok ? ExitCode.OK : ExitCode.ERROR;
+  },
+};
+
+function version(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  try {
+    return (JSON.parse(fs.readFileSync(path.resolve(here, '../../../package.json'), 'utf8')) as { version: string }).version;
+  } catch {
+    return 'unknown';
+  }
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const json = argv.includes('--json');
+  const cmdIndex = argv.findIndex((a) => !a.startsWith('-'));
+  const cmd = cmdIndex >= 0 ? argv[cmdIndex]! : undefined;
+  const rest = cmdIndex >= 0 ? [...argv.slice(0, cmdIndex), ...argv.slice(cmdIndex + 1)] : argv;
+
+  try {
+    if (!cmd) {
+      if (argv.includes('--version') || argv.includes('-v')) { process.stdout.write(version() + '\n'); return 0; }
+      process.stdout.write(HELP + '\n');
+      return argv.includes('--help') || argv.includes('-h') ? 0 : ExitCode.USAGE;
+    }
+    if (cmd === 'help') { process.stdout.write(HELP + '\n'); return 0; }
+    if (cmd === 'version') { process.stdout.write(version() + '\n'); return 0; }
+    const handler = commands[cmd];
+    if (!handler) throw usage(`unknown command "${cmd}" (see: remind --help)`);
+    if (rest.includes('--help') || rest.includes('-h')) { process.stdout.write(HELP + '\n'); return 0; }
+
+    let db: DB | undefined;
+    const ctx: Ctx = {
+      now: nowFromEnv(),
+      tz: localTimeZone(),
+      json,
+      quiet: rest.includes('--quiet') || rest.includes('-q'),
+      db: () => {
+        if (!db) {
+          try {
+            db = openDb(dbPath());
+          } catch (e) {
+            throw new RemindError('environment', `cannot open database ${dbPath()}: ${(e as Error).message}`);
+          }
+        }
+        return db;
+      },
+    };
+    try {
+      return await handler(rest, ctx);
+    } finally {
+      db?.close();
+    }
+  } catch (e) {
+    const err = e instanceof RemindError ? e : new RemindError('internal', e instanceof Error ? e.message : String(e));
+    if (json) process.stdout.write(JSON.stringify({ ok: false, error: { code: err.code, message: err.message } }, null, 2) + '\n');
+    else process.stderr.write(`remind: ${err.message}\n`);
+    if (!(e instanceof RemindError) && process.env.REMIND_DEBUG) console.error(e);
+    return err.exitCode;
+  }
+}
+
+const invokedDirectly = process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+if (invokedDirectly) {
+  main(process.argv.slice(2)).then((code) => { process.exitCode = code; });
+}

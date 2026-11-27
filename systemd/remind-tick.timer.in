@@ -1,0 +1,12 @@
+# Installed by remind's install.sh — regenerated on every install; do not edit.
+[Unit]
+Description=remind: check for due reminders every minute
+
+[Timer]
+OnCalendar=minutely
+Persistent=true
+AccuracySec=10s
+Unit=remind-tick.service
+
+[Install]
+WantedBy=timers.target

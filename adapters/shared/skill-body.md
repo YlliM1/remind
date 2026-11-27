@@ -1,0 +1,104 @@
+
+<!-- remind-managed-skill: installed by remind's install.sh; edits are overwritten on upgrade -->
+
+# remind — reminders and saved tasks
+
+`remind` is a local CLI (on PATH) backed by SQLite. A systemd timer delivers desktop
+notifications when tasks come due. You translate the user's natural language into
+exact CLI calls; the CLI never parses fuzzy language.
+
+## Rules (follow every time)
+
+1. **Get the clock first.** Before computing any time, run `remind now --json`. Use its
+   `now_local`, `weekday`, `timezone`, `utc_offset`, `tomorrow_local_date`.
+2. **Convert to a strict time.** `--at` / snooze / reschedule accept ONLY:
+   - ISO 8601 with offset: `2026-11-28T15:00:00+01:00`
+   - relative: `+30m`, `+2h`, `+1d`, `+1w` (`d`/`w` keep the same local clock time)
+   Defaults for vague phrases:
+   - "at 3" / "at 3 PM" → the next upcoming 15:00 (today if still ahead, else tomorrow).
+     Bare hours 1–7 mean PM; 8–11 mean the next upcoming occurrence; 12 = noon.
+   - "tomorrow" without a time → tomorrow 09:00. "tomorrow at 2" → tomorrow 14:00.
+   - "Monday" / "on Monday" → the next Monday 09:00 (if today is Monday, next week's).
+   - "next week" → next Monday 09:00. "tonight" → 20:00 today. "this afternoon" → 15:00.
+     "end of day" / "EOD" → 17:00. "in 20 minutes" → `+20m`. "in 2 hours" → `+2h`.
+   - "later" / "for later" with no time → no `--at` (saved task, no notification).
+   **DST:** the offset in `remind now` is today's. For any absolute date, get the right
+   offset with `remind now --json --local YYYY-MM-DDTHH:MM` and use `resolved.local_iso`
+   verbatim. This is the safest way to build every absolute time.
+3. **Write a self-contained `--context`** (2–5 sentences) that someone could act on days
+   later without this conversation: what to do, why, and where (component, endpoint,
+   symptom, decision made). Put concrete file paths / symbols in `--file-ref` (repeatable),
+   e.g. `--file-ref src/components/UserCard.tsx --file-ref "UserCard.props"`.
+   Never include whole conversations, code blocks, stack-trace dumps, credentials,
+   tokens, or other secrets. (The CLI rejects code fences and obvious secrets.)
+4. **Titles are short and action-first**: "Refactor UserCard props handling",
+   "Fix null crash in parseInvoice", "Create tasks for export feature". Max ~80 chars.
+5. **Queries:** always use `--json`, then answer in a few human lines (id, title, when,
+   project). Never paste raw JSON to the user.
+6. **After creating**, confirm in ONE line: title, resolved local time (from the CLI
+   output's `due_local`), project/branch, id. Example:
+   `Reminder #12 "Refactor UserCard props handling" — Sat 28 Nov 15:00 · invogen@main`
+7. **Ambiguity:** if "this"/"that"/"it" could refer to more than one thing, ask ONE short
+   question instead of guessing. "that" after a reminder you just created or just showed
+   refers to that task. If the user names a task by words, find it with
+   `remind list --json` and match the title; if several match, ask.
+8. Run `remind` from the project's directory so git repo/branch/commit are auto-detected.
+   Do not pass `--project`/`--branch` unless the user names a different project.
+9. Prefer `done` / `cancel` over `delete`. Only `delete` when the user explicitly asks to
+   delete, and say it is permanent.
+10. Check exit codes: 0 ok, 2 bad input (fix the arguments and retry once), 3 task not
+    found, 4 invalid state (e.g. already done), 5 environment problem (suggest
+    `remind doctor`).
+
+## Command reference (exact syntax — do not invent flags)
+
+```
+remind now --json [--local YYYY-MM-DDTHH:MM]
+remind add "<title>" [--at TIME] [--context "<2-5 sentences>"] [--file-ref PATH]...
+           [--project NAME] [--branch NAME] [--commit SHA] [--repo-path DIR] [--no-git] --json
+remind list [--status open|done|cancelled|all] [--project NAME] [--repo]
+            [--today] [--overdue] [--upcoming] [--from TIME] [--to TIME] [--limit N] --json
+remind show <id> --json
+remind due [--within +2h] --json          # open tasks due now (or within the window)
+remind done <id>... --json
+remind reopen <id>... --json
+remind cancel <id>... --json
+remind delete <id>... --json              # permanent
+remind snooze <id>... <TIME> --json       # e.g. remind snooze 12 +1h --json
+remind reschedule <id>... <TIME|none> --json
+remind doctor --json [--no-notify]
+```
+
+- `list` defaults to open tasks, sorted by when they fire (tasks with no time last).
+- `--today` = open tasks due before the end of today, *including overdue ones*.
+- `--repo` = tasks created in the current git repository.
+- `--from/--to` take the same TIME forms (`--to +7d` = next 7 days).
+- Snooze sets a new fire time without changing `due_at`; reschedule changes `due_at`
+  and clears any snooze. Both re-arm the notification.
+
+JSON shapes (stable):
+- `add`/`show`: `{"ok":true,"task":Task}`
+- `list`/`due`: `{"ok":true,"count":N,"tasks":[Task]}`
+- `done`/`reopen`/`cancel`/`delete`/`snooze`/`reschedule`: `{"ok":bool,"tasks":[Task],"errors":[{"id","code","message"}]}`
+- errors: `{"ok":false,"error":{"code","message"}}`
+- `Task`: `id, title, context_summary, project_name, repo_path, git_branch, git_commit,
+  file_refs[], status, due_at (UTC), due_local, snoozed_until, snoozed_until_local,
+  effective_at, effective_local, overdue, notify_state, notify_attempts,
+  last_notify_error, notify_gave_up, created_at, updated_at, completed_at`
+
+## Request → commands
+
+| User says | Do |
+|---|---|
+| "remind me at 3 PM to create tasks for this feature" | `remind now --json` → `remind now --json --local <date>T15:00` → `remind add "Create tasks for <feature>" --at <resolved.local_iso> --context "…" --json` |
+| "remind me tomorrow to refactor this component" | now → `--local <tomorrow>T09:00` → `remind add "Refactor <Component>" --at … --context "…" --file-ref <path> --json` |
+| "remind me in 20 minutes to check the build" | `remind add "Check the build" --at +20m --context "…" --json` |
+| "save this bug for later" | `remind add "Fix <bug>" --context "<symptom, cause if known, where>" --file-ref … --json` (no `--at`) |
+| "show my pending tasks" | `remind list --json` |
+| "what do I need to do today?" | `remind list --today --json` (mention overdue ones first) |
+| "show tasks for this repo" | `remind list --repo --json` |
+| "mark 12 done" | `remind done 12 --json` |
+| "snooze that 1h" | `remind snooze <id> +1h --json` |
+| "push the refactor to Monday" | find id via `remind list --json`; now → `--local <next Monday>T09:00` → `remind reschedule <id> <resolved.local_iso> --json` |
+| "what's overdue?" | `remind list --overdue --json` |
+| "what did I finish this week?" | `remind list --status done --from <Monday 00:00 ISO> --json` (filter by completed_at) |

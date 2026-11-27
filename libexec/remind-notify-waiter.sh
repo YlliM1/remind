@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# remind notification waiter. Runs in its own transient systemd user unit so it
+# can outlive the oneshot tick that spawned it and wait for action clicks.
+#
+# usage: remind-notify-waiter.sh <outbase> <ids-csv> <node> <cli.js> -- <notify-cmd> [args...]
+#
+# Protocol with the tick process:
+#   <outbase>.id    written (atomically) with the server's notification id on success
+#   <outbase>.fail  written with an error message if the notification was not accepted
+# Then waits for an action ("done" / "snooze") and runs the matching remind command.
+set -u
+outbase=$1 ids=$2 node=$3 cli=$4
+shift 4
+[[ ${1:-} == -- ]] && shift
+notify_cmd=$1
+
+errfile="$outbase.err"
+ids_args=${ids//,/ }
+
+exec 3< <("$@" 2>"$errfile"; echo "__exit $?")
+
+IFS= read -r -u 3 first || first=""
+if [[ $first =~ ^[0-9]+$ ]]; then
+  printf '%s\n' "$first" >"$outbase.id.tmp" && mv -f "$outbase.id.tmp" "$outbase.id"
+else
+  {
+    printf 'notifier did not return an id'
+    [[ $first == __exit* ]] && printf ' (%s)' "${first#__}"
+    [[ -s $errfile ]] && printf ': %s' "$(head -c 400 "$errfile" | tr '\n' ' ')"
+    printf '\n'
+  } >"$outbase.fail.tmp" && mv -f "$outbase.fail.tmp" "$outbase.fail"
+  rm -f "$errfile"
+  exit 1
+fi
+rm -f "$errfile"
+
+while IFS= read -r -u 3 line; do
+  case $line in
+    __exit*) break ;;
+    done)
+      # shellcheck disable=SC2086
+      if "$node" "$cli" done $ids_args >/dev/null 2>&1; then
+        "$notify_cmd" -a remind -u low -t 4000 -h int:transient:1 "Marked done" "#${ids//,/ #}" >/dev/null 2>&1 || true
+      fi
+      break ;;
+    snooze)
+      # shellcheck disable=SC2086
+      if "$node" "$cli" snooze $ids_args +1h >/dev/null 2>&1; then
+        "$notify_cmd" -a remind -u low -t 4000 -h int:transient:1 "Snoozed for 1 hour" "#${ids//,/ #}" >/dev/null 2>&1 || true
+      fi
+      break ;;
+  esac
+done
+exit 0
