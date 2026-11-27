@@ -211,3 +211,19 @@ export function queryTasks(db: DB, o: ListOptions, now: Date, tz: string = local
   if (upper.length) q.toIso = upper.sort()[0]!;
   return listTasks(db, q);
 }
+
+/**
+ * Find tasks whose title contains every word of `query` (case-insensitive).
+ * An exact (case-insensitive) title match wins over partial matches.
+ */
+export function findByTitle(db: DB, query: string, statuses: Status[]): TaskRow[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const rows = listTasks(db, { statuses }).filter((t) => {
+    const title = t.title.toLowerCase();
+    return words.every((w) => title.includes(w));
+  });
+  const q = words.join(' ');
+  const exact = rows.filter((t) => t.title.toLowerCase().replace(/\s+/g, ' ') === q);
+  return exact.length ? exact : rows;
+}

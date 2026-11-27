@@ -3,22 +3,24 @@ import { parseArgs, type ParseArgsConfig } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ExitCode, RemindError, usage, invalid } from '../core/errors.js';
+import { ExitCode, RemindError, usage, invalid, notFound } from '../core/errors.js';
 import { detectGit, currentRepoRoot } from '../core/git.js';
 import {
   addTask, cancelTask, completeTask, queryTasks, removeTask, reopenTask, requireTask,
-  rescheduleTask, snoozeTask, toView, type ListOptions, type TaskView,
+  rescheduleTask, snoozeTask, toView, findByTitle, type ListOptions, type TaskView,
 } from '../core/tasks.js';
 import {
   formatHuman, formatRelative, localTimeZone, nowInfo, parseTimeInput, resolveLocalWallTime, toLocalIso,
 } from '../core/time.js';
 import { openDb, type DB } from '../storage/db.js';
-import type { TaskRow } from '../storage/repo.js';
+import type { Status, TaskRow } from '../storage/repo.js';
 import { dbPath } from '../platform/paths.js';
 import { runDoctor } from '../platform/doctor.js';
 import { NotifySendNotifier, optionsFromEnv } from '../notifier/notify-send.js';
 import { tick } from '../scheduler/tick.js';
-import { checkLine, dim, taskDetail, taskLine, where, whenText } from './format.js';
+import { checkLine, dim, renderPreview, taskDetail, taskLine, where, whenText } from './format.js';
+import { previewNotification } from '../scheduler/messages.js';
+import { getSnoozePresets, parsePresetList, presetLabel, resolvePreset, setSnoozePresets } from '../core/config.js';
 
 const HELP = `remind — local, context-aware reminders for developers
 
@@ -29,10 +31,12 @@ Commands:
               [--branch NAME] [--commit SHA] [--repo-path DIR] [--no-git] [--cwd DIR]
   list        [--status open|done|cancelled|all] [--project NAME] [--repo]
               [--today] [--overdue] [--upcoming] [--from TIME] [--to TIME] [--limit N]
-  show <id>
-  done <id>...          reopen <id>...        cancel <id>...       delete <id>...
-  reschedule <id>... <TIME|none>
-  snooze <id>... <TIME>
+  show <task> [--preview]   (--preview: draw the notification as it will appear)
+  done <task>...        reopen <task>...      cancel <task>...     delete <task>...
+  reschedule <task>... <TIME|none>
+  snooze <task>... <TIME>      (or: snooze <task>... --preset 15m|tomorrow)
+  config [snooze <list>|snooze default]
+                        show settings; set the snooze buttons, e.g. config snooze 10m,1h,3h,tomorrow
   due [--within +2h]    open tasks due now (or within a window)
   now [--local YYYY-MM-DDTHH:MM]
                         current local time, timezone and UTC offset; with --local,
@@ -43,7 +47,11 @@ Commands:
 TIME is either strict ISO 8601 with offset (2026-11-28T15:00:00+01:00) or relative:
 +30m, +2h, +1d, +1w (d/w keep the local wall-clock time).
 
-Exit codes: 0 ok, 1 error, 2 bad usage/input, 3 not found, 4 invalid state, 5 environment.`;
+<task> is an id (12 or #12) or words from the title ("login bug"); words must match
+exactly one task (open tasks, or done/cancelled ones for reopen).
+
+Exit codes: 0 ok, 1 error, 2 bad usage/input, 3 not found, 4 invalid state, 5 environment,
+6 ambiguous (title words matched several tasks).`;
 
 const COMMON = {
   json: { type: 'boolean' },
@@ -120,10 +128,46 @@ function multi(
   return exit;
 }
 
-/** For snooze/reschedule: trailing positional is the time, the rest are ids. */
-function splitIdsAndTime(pos: string[], verb: string): { ids: number[]; time: string } {
-  if (pos.length < 2) throw usage(`usage: remind ${verb} <id>... <TIME>`);
-  return { ids: pos.slice(0, -1).map(parseId), time: pos.at(-1)! };
+/** Stable JSON for the notification preview; `text` is a ready-to-paste drawing. */
+function previewJson(row: TaskRow, tz: string, presets: string[]) {
+  const n = previewNotification(row, tz, presets);
+  return {
+    will_notify: n !== null,
+    summary: n?.summary ?? null,
+    body: n?.body ?? null,
+    urgency: n?.urgency ?? null,
+    buttons: n?.actions.map((a) => a.label) ?? [],
+    text: row.status !== "open"
+      ? `(this task is ${row.status} — no notification will be sent)`
+      : renderPreview(n),
+  };
+}
+
+type Scope = "open" | "closed" | "all";
+const SCOPE_STATUSES: Record<Scope, Status[]> = { open: ["open"], closed: ["done", "cancelled"], all: [] };
+
+/**
+ * Positionals → task ids. All numbers (12, #12) are ids; otherwise the words are matched
+ * against titles in the given scope and must identify exactly one task.
+ */
+function targets(ctx: Ctx, pos: string[], scope: Scope, verb: string): number[] {
+  if (!pos.length) throw usage(`usage: remind ${verb} <id|title words>...`);
+  if (pos.every((p) => /^#?\d+$/.test(p.trim()))) return pos.map(parseId);
+  const query = pos.join(" ").trim();
+  const matches = findByTitle(ctx.db(), query, SCOPE_STATUSES[scope]);
+  if (matches.length === 1) return [matches[0]!.id];
+  const what = scope === "open" ? "open task" : scope === "closed" ? "done or cancelled task" : "task";
+  if (!matches.length) throw notFound(`no ${what} title matches "${query}"`);
+  const shown = matches.slice(0, 8).map((t) => `#${t.id} ${t.title}`).join("; ");
+  throw new RemindError("ambiguous", `"${query}" matches ${matches.length} tasks: ${shown} — use the id or more words`, {
+    matches: matches.map((t) => ({ id: t.id, title: t.title, status: t.status, effective_local: toView(t, ctx.now, ctx.tz).effective_local })),
+  });
+}
+
+/** For snooze/reschedule: trailing positional is the time, the rest identify tasks. */
+function splitTargetsAndTime(ctx: Ctx, pos: string[], verb: string): { ids: number[]; time: string } {
+  if (pos.length < 2) throw usage(`usage: remind ${verb} <id|title words>... <TIME>`);
+  return { ids: targets(ctx, pos.slice(0, -1), "open", verb), time: pos.at(-1)! };
 }
 
 const commands: Record<string, Handler> = {
@@ -154,10 +198,11 @@ const commands: Record<string, Handler> = {
       commit: v.commit ?? g.git_commit,
     }, ctx.now);
     const t = toView(row, ctx.now, ctx.tz);
-    emit(ctx, { ok: true, task: t }, () => {
+    const preview = previewJson(row, ctx.tz, getSnoozePresets(ctx.db()));
+    emit(ctx, { ok: true, task: t, preview }, () => {
       const w = where(t);
       const when = t.due_at ? `due ${whenText(t, ctx.now, ctx.tz)} — ${t.due_local}` : 'no due date';
-      return `Added #${t.id} "${t.title}" — ${when}${w ? ` · ${w}` : ''}`;
+      return `Added #${t.id} "${t.title}" — ${when}${w ? ` · ${w}` : ''}\n${preview.text}`;
     });
     return ExitCode.OK;
   },
@@ -194,37 +239,40 @@ const commands: Record<string, Handler> = {
   },
 
   show(args, ctx) {
-    const { positionals } = parse(args, {});
-    if (positionals.length !== 1) throw usage('usage: remind show <id>');
-    const t = toView(requireTask(ctx.db(), parseId(positionals[0]!)), ctx.now, ctx.tz);
-    emit(ctx, { ok: true, task: t }, () => taskDetail(t, ctx.now, ctx.tz));
+    const { values: v, positionals } = parse(args, { preview: { type: 'boolean' } });
+    const ids = targets(ctx, positionals, "all", "show");
+    if (ids.length !== 1) throw usage("usage: remind show <id|title words> [--preview]");
+    const row = requireTask(ctx.db(), ids[0]!);
+    const t = toView(row, ctx.now, ctx.tz);
+    const preview = previewJson(row, ctx.tz, getSnoozePresets(ctx.db()));
+    emit(ctx, { ok: true, task: t, preview }, () => (v.preview ? preview.text : taskDetail(t, ctx.now, ctx.tz)));
     return ExitCode.OK;
   },
 
   done(args, ctx) {
     const { positionals } = parse(args, {});
-    return multi(ctx, positionals.map(parseId), 'done', (db, id) => completeTask(db, id, ctx.now), (t) => `Done #${t.id} "${t.title}"`);
+    return multi(ctx, targets(ctx, positionals, "open", "done"), "done", (db, id) => completeTask(db, id, ctx.now), (t) => `Done #${t.id} "${t.title}"`);
   },
 
   reopen(args, ctx) {
     const { positionals } = parse(args, {});
-    return multi(ctx, positionals.map(parseId), 'reopen', (db, id) => reopenTask(db, id, ctx.now),
+    return multi(ctx, targets(ctx, positionals, "closed", "reopen"), "reopen", (db, id) => reopenTask(db, id, ctx.now),
       (t) => `Reopened #${t.id} "${t.title}" — ${whenText(t, ctx.now, ctx.tz)}`);
   },
 
   cancel(args, ctx) {
     const { positionals } = parse(args, {});
-    return multi(ctx, positionals.map(parseId), 'cancel', (db, id) => cancelTask(db, id, ctx.now), (t) => `Cancelled #${t.id} "${t.title}"`);
+    return multi(ctx, targets(ctx, positionals, "open", "cancel"), "cancel", (db, id) => cancelTask(db, id, ctx.now), (t) => `Cancelled #${t.id} "${t.title}"`);
   },
 
   delete(args, ctx) {
     const { positionals } = parse(args, {});
-    return multi(ctx, positionals.map(parseId), 'delete', (db, id) => removeTask(db, id), (t) => `Deleted #${t.id} "${t.title}"`);
+    return multi(ctx, targets(ctx, positionals, "all", "delete"), "delete", (db, id) => removeTask(db, id), (t) => `Deleted #${t.id} "${t.title}"`);
   },
 
   reschedule(args, ctx) {
     const { positionals } = parse(args, {});
-    const { ids, time } = splitIdsAndTime(positionals, 'reschedule');
+    const { ids, time } = splitTargetsAndTime(ctx, positionals, "reschedule");
     const when = time === 'none' ? null : parseTimeInput(time, ctx.now, ctx.tz);
     if (when && when.getTime() <= ctx.now.getTime()) throw invalid(`time ${toLocalIso(when, ctx.tz)} is in the past`);
     return multi(ctx, ids, 'reschedule', (db, id) => rescheduleTask(db, id, when, ctx.now),
@@ -232,16 +280,27 @@ const commands: Record<string, Handler> = {
   },
 
   snooze(args, ctx) {
-    const { positionals } = parse(args, {});
-    const { ids, time } = splitIdsAndTime(positionals, 'snooze');
-    const until = parseTimeInput(time, ctx.now, ctx.tz);
+    const { values: v, positionals } = parse(args, { preset: { type: "string" } });
+    let ids: number[];
+    let until: Date;
+    if (v.preset) {
+      // Used by the notification buttons: a configured preset like 15m or tomorrow.
+      ids = targets(ctx, positionals, "open", "snooze");
+      until = resolvePreset(v.preset, ctx.now, ctx.tz);
+    } else {
+      const split = splitTargetsAndTime(ctx, positionals, "snooze");
+      ids = split.ids;
+      until = parseTimeInput(split.time, ctx.now, ctx.tz);
+    }
     return multi(ctx, ids, 'snooze', (db, id) => snoozeTask(db, id, until, ctx.now),
       (t) => `Snoozed #${t.id} "${t.title}" until ${formatHuman(until, ctx.now, ctx.tz)} (${formatRelative(until, ctx.now)}) — ${t.snoozed_until_local}`);
   },
 
   due(args, ctx) {
     const { values: v } = parse(args, { within: { type: 'string' } });
-    const to = v.within ? parseTimeInput(v.within, ctx.now, ctx.tz) : new Date(ctx.now.getTime() + 1);
+    // Window end is inclusive: "--within +2h" includes a task due exactly 2h from now.
+    const end = v.within ? parseTimeInput(v.within, ctx.now, ctx.tz) : ctx.now;
+    const to = new Date(end.getTime() + 1);
     const tasks = queryTasks(ctx.db(), { status: 'open', to }, ctx.now, ctx.tz).map((t) => toView(t, ctx.now, ctx.tz));
     emit(ctx, { ok: true, count: tasks.length, tasks }, () =>
       tasks.length ? tasks.map((t) => taskLine(t, ctx.now, ctx.tz)).join('\n') : dim('Nothing due.'));
@@ -275,6 +334,20 @@ const commands: Record<string, Handler> = {
     });
     emit(ctx, { ok: true, ...r }, () => null);
     // no-session / locked are normal outcomes: exit 0 so systemd doesn't flag the unit as failed.
+    return ExitCode.OK;
+  },
+
+  config(args, ctx) {
+    const { positionals } = parse(args, {});
+    const [key, value] = positionals;
+    if (key && key !== "snooze") throw usage(`unknown setting "${key}" (available: snooze)`);
+    let presets = getSnoozePresets(ctx.db());
+    if (key === "snooze" && value !== undefined) {
+      presets = setSnoozePresets(ctx.db(), value === "default" ? null : parsePresetList(positionals.slice(1).join(",")));
+    }
+    const buttons = presets.map(presetLabel);
+    emit(ctx, { ok: true, snooze: presets, buttons }, () =>
+      `snooze  ${presets.join(",")}   (buttons: Done, ${buttons.join(", ")})`);
     return ExitCode.OK;
   },
 
@@ -346,7 +419,7 @@ export async function main(argv: string[]): Promise<number> {
     }
   } catch (e) {
     const err = e instanceof RemindError ? e : new RemindError('internal', e instanceof Error ? e.message : String(e));
-    if (json) process.stdout.write(JSON.stringify({ ok: false, error: { code: err.code, message: err.message } }, null, 2) + '\n');
+    if (json) process.stdout.write(JSON.stringify({ ok: false, error: { code: err.code, message: err.message, ...(err.details ?? {}) } }, null, 2) + '\n');
     else process.stderr.write(`remind: ${err.message}\n`);
     if (!(e instanceof RemindError) && process.env.REMIND_DEBUG) console.error(e);
     return err.exitCode;

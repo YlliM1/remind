@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
-import { baseEnv, fakeNotifyCmd, makeGitRepo, readNotifyLog, runCli, runCliAsync, tmpDir } from './helpers.js';
+import { spawnSync } from 'node:child_process';
+import { CLI, baseEnv, fakeNotifyCmd, makeGitRepo, readNotifyLog, runCli, runCliAsync, tmpDir } from './helpers.js';
 
 const FAKE_NOW = '2026-11-28T14:00:00.000Z'; // Sat 15:00 Europe/Tirane
 
@@ -75,6 +77,7 @@ test('filters: project, status, today, overdue, upcoming, from/to', () => {
   // due
   assert.deepEqual(runCli(['due', '--json'], e).json.tasks.map((t: any) => t.id), [overdueYesterday, overdueToday]);
   assert.deepEqual(runCli(['due', '--within', '+6h', '--json'], e).json.tasks.map((t: any) => t.id), [overdueYesterday, overdueToday, tonight]);
+  assert.deepEqual(runCli(['due', '--within', '+5h', '--json'], e).json.tasks.map((t: any) => t.id), [overdueYesterday, overdueToday, tonight], 'window end is inclusive');
   const json = runCli(['list', '--overdue', '--json'], e).json;
   assert.equal(json.tasks[0].overdue, true);
 });
@@ -172,4 +175,114 @@ test('notify-send body escapes markup', () => {
   runCli(['add', 'Fix <Foo> & bar', '--at', '+1m', '--no-git'], { ...e, REMIND_FAKE_NOW: '2026-11-28T13:58:00.000Z' });
   runCli(['tick', '--quiet'], { ...e, REMIND_NOTIFY_CMD: cmd });
   assert.equal(readNotifyLog(log)[0]!.at(-2), 'Fix &lt;Foo&gt; &amp; bar');
+});
+
+test('add shows a notification preview by default; show --preview reproduces it', () => {
+  const { env: e } = env();
+  const a = runCli(['add', 'Fix login redirect', '--at', '+2h', '--context', 'Users land on /home after login.', '--no-git', '--json'], e).json;
+  assert.equal(a.preview.will_notify, true);
+  assert.deepEqual(a.preview.buttons, ['Done', 'Snooze 15m', 'Snooze 1h', 'Tomorrow 9:00']);
+  assert.match(a.preview.text, /│ Fix login redirect +│/);
+  assert.match(a.preview.text, /│ Due today 17:00 +│/);
+  assert.match(a.preview.text, /\[ Done \] \[ Snooze 15m \] \[ Snooze 1h \] \[ Tomorrow 9:00 \]/);
+  assert.match(runCli(['add', 'Fix login redirect', '--at', '+2h', '--no-git'], e).stdout, /┌─+┐/);
+  assert.equal(runCli(['show', String(a.task.id), '--preview'], e).stdout.trim(), a.preview.text);
+  const u = runCli(['add', 'Undated', '--no-git', '--json'], e).json;
+  assert.equal(u.preview.will_notify, false);
+  assert.match(u.preview.text, /no notification will be sent/);
+});
+
+test('config snooze: custom presets change buttons, validate, and reset', () => {
+  const { env: e } = env();
+  assert.deepEqual(runCli(['config', '--json'], e).json.snooze, ['15m', '1h', 'tomorrow']);
+  const c = runCli(['config', 'snooze', '10m,+3h', '2d', '--json'], e).json;
+  assert.deepEqual(c.snooze, ['10m', '3h', '2d']);
+  assert.deepEqual(c.buttons, ['Snooze 10m', 'Snooze 3h', 'Snooze 2d']);
+  const a = runCli(['add', 'x', '--at', '+1h', '--no-git', '--json'], e).json;
+  assert.deepEqual(a.preview.buttons, ['Done', 'Snooze 10m', 'Snooze 3h', 'Snooze 2d']);
+  for (const bad of ['5x', '0m', 'later', '1m,2m,3m,4m,5m']) {
+    assert.equal(runCli(['config', 'snooze', bad], e).code, 2, bad);
+  }
+  assert.equal(runCli(['config', 'colour', 'red'], e).code, 2);
+  assert.deepEqual(runCli(['config', 'snooze', 'default', '--json'], e).json.snooze, ['15m', '1h', 'tomorrow']);
+});
+
+test('snooze --preset resolves intervals and "tomorrow" (09:00 local)', () => {
+  const { env: e } = env();
+  runCli(['add', 'a', '--at', '+1h', '--no-git'], e);
+  runCli(['add', 'b', '--at', '+1h', '--no-git'], e);
+  let r = runCli(['snooze', '1', '2', '--preset', 'tomorrow', '--json'], e).json;
+  assert.deepEqual(r.tasks.map((t: any) => t.snoozed_until_local), ['2026-11-29T09:00:00+01:00', '2026-11-29T09:00:00+01:00']);
+  r = runCli(['snooze', '1', '--preset', '15m', '--json'], e).json;
+  assert.equal(r.tasks[0].snoozed_until_local, '2026-11-28T15:15:00+01:00');
+  assert.equal(runCli(['snooze', '1', '--preset', 'soon'], e).code, 2);
+});
+
+test('notification button waiter: preset click snoozes; garbage is ignored', () => {
+  const { dir, env: e } = env();
+  runCli(['add', 'waited', '--at', '+1h', '--no-git'], e);
+  // Fake notify-send that prints an id, then the clicked action (like notify-send -A does).
+  const fake = path.join(dir, 'fake-click');
+  fs.writeFileSync(fake, '#!/usr/bin/env bash\necho 42\necho "$FAKE_CLICK"\n', { mode: 0o755 });
+  const waiter = path.resolve(CLI, '../../../../libexec/remind-notify-waiter.sh');
+  const run = (click: string) => spawnSync('bash', [waiter, path.join(dir, 'out'), '1', process.execPath, CLI, '--', fake, 'x', 'y'],
+    { env: { ...e, FAKE_CLICK: click }, encoding: 'utf8' });
+  run('snooze:$(touch pwned)');
+  assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
+  assert.equal(runCli(['show', '1', '--json'], e).json.task.snoozed_until, null);
+  run('snooze:3h');
+  assert.equal(runCli(['show', '1', '--json'], e).json.task.snoozed_until_local, '2026-11-28T18:00:00+01:00');
+  run('done');
+  assert.equal(runCli(['show', '1', '--json'], e).json.task.status, 'done');
+});
+
+test('tasks can be addressed by title words instead of ids', () => {
+  const { env: e } = env();
+  const add = (t: string) => runCli(['add', t, '--at', '+1h', '--no-git', '--json'], e).json.task.id;
+  const login = add('Fix login redirect bug');
+  const page = add('Update login page copy');
+  const footer = add('Check invoice PDF footer');
+
+  // unique match, case-insensitive, words in any order, quoted or not
+  assert.equal(runCli(['show', 'FOOTER', '--json'], e).json.task.id, footer);
+  assert.equal(runCli(['show', 'redirect', 'login', '--json'], e).json.task.id, login);
+  let r = runCli(['snooze', 'login redirect', '+2h', '--json'], e);
+  assert.equal(r.code, 0);
+  assert.equal(r.json.tasks[0].id, login);
+  r = runCli(['reschedule', 'pdf', 'footer', '+1d', '--json'], e);
+  assert.equal(r.json.tasks[0].id, footer);
+
+  // ambiguous: exit 6, nothing changed, candidates listed
+  r = runCli(['done', 'login', '--json'], e);
+  assert.equal(r.code, 6);
+  assert.equal(r.json.error.code, 'ambiguous');
+  assert.deepEqual(r.json.error.matches.map((m: any) => m.id).sort(), [login, page].sort());
+  assert.equal(runCli(['list', '--status', 'done', '--json'], e).json.count, 0);
+  const msg = runCli(["done", "login"], e).stderr;
+  assert.match(msg, /"login" matches 2 tasks: .*use the id or more words/);
+  assert.match(msg, /#\d+ Fix login redirect bug/);
+  assert.match(msg, /#\d+ Update login page copy/);
+
+  // no match: exit 3
+  assert.equal(runCli(['done', 'nonexistent', 'words'], e).code, 3);
+
+  // scopes: done only sees open tasks; reopen only sees closed ones
+  assert.equal(runCli(['done', 'login page', '--json'], e).json.tasks[0].id, page);
+  assert.equal(runCli(['done', 'login', '--json'], e).json.tasks[0].id, login, 'only one open "login" task left');
+  assert.equal(runCli(['reopen', 'login page', '--json'], e).json.tasks[0].id, page);
+
+  // exact title wins over partial matches
+  add('Deploy');
+  add('Deploy staging');
+  assert.equal(runCli(['show', 'deploy', '--json'], e).json.task.title, 'Deploy');
+
+  // numbers still mean ids
+  assert.equal(runCli(['show', `#${footer}`, '--json'], e).json.task.id, footer);
+});
+
+test('preview of a closed task says it will not notify', () => {
+  const { env: e } = env();
+  const id = runCli(['add', 'closing', '--at', '+1h', '--no-git', '--json'], e).json.task.id;
+  runCli(['done', String(id)], e);
+  assert.equal(runCli(['show', String(id), '--preview'], e).stdout.trim(), '(this task is done — no notification will be sent)');
 });

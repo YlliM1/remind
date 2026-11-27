@@ -6,6 +6,7 @@ import type { Notification, Notifier } from '../notifier/types.js';
 import { MAX_NOTIFY_ATTEMPTS, effectiveAt } from '../core/tasks.js';
 import { localTimeZone } from '../core/time.js';
 import { acquireLock, releaseLock } from './lock.js';
+import { getSnoozePresets } from '../core/config.js';
 import { groupNotification, singleNotification } from './messages.js';
 
 export const MISSED_AFTER_MS = 5 * 60_000;
@@ -69,14 +70,15 @@ export async function tick(deps: TickDeps): Promise<TickResult> {
       (now.getTime() - eff > MISSED_AFTER_MS ? missed : current).push(t);
     }
 
+    const presets = getSnoozePresets(db);
     const batches: Notification[] = [];
     if (missed.length > GROUP_THRESHOLD) {
-      batches.push(groupNotification(missed, now, tz));
+      batches.push(groupNotification(missed, now, tz, presets));
       result.grouped = true;
     } else {
-      for (const t of missed) batches.push(singleNotification(t, now, tz, true));
+      for (const t of missed) batches.push(singleNotification(t, now, tz, true, presets));
     }
-    for (const t of current) batches.push(singleNotification(t, now, tz, false));
+    for (const t of current) batches.push(singleNotification(t, now, tz, false, presets));
 
     for (const n of batches) {
       let res;

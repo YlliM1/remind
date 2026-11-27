@@ -6,9 +6,10 @@ export const ExitCode = {
   NOT_FOUND: 3,
   INVALID_STATE: 4,
   ENVIRONMENT: 5,
+  AMBIGUOUS: 6,
 } as const;
 
-export type ErrorCode = 'usage' | 'invalid_input' | 'not_found' | 'invalid_state' | 'environment' | 'internal';
+export type ErrorCode = 'usage' | 'invalid_input' | 'not_found' | 'invalid_state' | 'environment' | 'ambiguous' | 'internal';
 
 const exitFor: Record<ErrorCode, number> = {
   usage: ExitCode.USAGE,
@@ -16,14 +17,18 @@ const exitFor: Record<ErrorCode, number> = {
   not_found: ExitCode.NOT_FOUND,
   invalid_state: ExitCode.INVALID_STATE,
   environment: ExitCode.ENVIRONMENT,
+  ambiguous: ExitCode.AMBIGUOUS,
   internal: ExitCode.ERROR,
 };
 
 export class RemindError extends Error {
   readonly code: ErrorCode;
   readonly exitCode: number;
-  constructor(code: ErrorCode, message: string) {
+  /** Extra machine-readable data for --json errors (e.g. the candidate matches). */
+  readonly details?: Record<string, unknown>;
+  constructor(code: ErrorCode, message: string, details?: Record<string, unknown>) {
     super(message);
+    if (details) this.details = details;
     this.name = 'RemindError';
     this.code = code;
     this.exitCode = exitFor[code];

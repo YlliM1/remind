@@ -36,12 +36,32 @@ exact CLI calls; the CLI never parses fuzzy language.
 5. **Queries:** always use `--json`, then answer in a few human lines (id, title, when,
    project). Never paste raw JSON to the user.
 6. **After creating**, confirm in ONE line: title, resolved local time (from the CLI
-   output's `due_local`), project/branch, id. Example:
-   `Reminder #12 "Refactor UserCard props handling" — Sat 28 Nov 15:00 · invogen@main`
+   output's `due_local`), project/branch, id. Then ALWAYS show the notification preview:
+   copy the `preview.text` field from the `add --json` output verbatim into a fenced
+   code block (do not redraw or edit it). Example reply:
+
+       Reminder #12 "Refactor UserCard props handling" — Sat 28 Nov 15:00 · invogen@main
+       ```
+       ┌─────────────────────────────────────────────────────────┐
+       │ Refactor UserCard props handling                        │
+       │ Due today 15:00                                         │
+       │ invogen · main                                          │
+       │ UserCard takes 9 loose props. Collapse them into one    │
+       │ config object before adding the compact variant.        │
+       │ #12                                                     │
+       │ [ Done ] [ Snooze 15m ] [ Snooze 1h ] [ Tomorrow 9:00 ] │
+       └─────────────────────────────────────────────────────────┘
+       ```
+
+   For a task saved without a time, `preview.text` says no notification will be sent;
+   show that line instead of a box. If the user later asks how a reminder will look,
+   run `remind show <id> --json` and show its `preview.text` the same way.
 7. **Ambiguity:** if "this"/"that"/"it" could refer to more than one thing, ask ONE short
    question instead of guessing. "that" after a reminder you just created or just showed
-   refers to that task. If the user names a task by words, find it with
-   `remind list --json` and match the title; if several match, ask.
+   refers to that task. If the user names a task by words ("the login bug"), pass those
+   words instead of an id: `remind done login bug --json`. Exit code 6 (`ambiguous`)
+   means several tasks matched; the error lists them in `error.matches`. Ask the user
+   which one (show id + title), then retry with the id. Exit 3 means nothing matched.
 8. Run `remind` from the project's directory so git repo/branch/commit are auto-detected.
    Do not pass `--project`/`--branch` unless the user names a different project.
 9. Prefer `done` / `cancel` over `delete`. Only `delete` when the user explicitly asks to
@@ -58,16 +78,29 @@ remind add "<title>" [--at TIME] [--context "<2-5 sentences>"] [--file-ref PATH]
            [--project NAME] [--branch NAME] [--commit SHA] [--repo-path DIR] [--no-git] --json
 remind list [--status open|done|cancelled|all] [--project NAME] [--repo]
             [--today] [--overdue] [--upcoming] [--from TIME] [--to TIME] [--limit N] --json
-remind show <id> --json
+remind show <task> --json                   # includes preview.text (the notification drawing)
 remind due [--within +2h] --json          # open tasks due now (or within the window)
-remind done <id>... --json
-remind reopen <id>... --json
-remind cancel <id>... --json
-remind delete <id>... --json              # permanent
-remind snooze <id>... <TIME> --json       # e.g. remind snooze 12 +1h --json
-remind reschedule <id>... <TIME|none> --json
+remind done <task>... --json
+remind reopen <task>... --json
+remind cancel <task>... --json
+remind delete <task>... --json              # permanent
+remind snooze <task>... <TIME> --json     # e.g. remind snooze 12 +1h, remind snooze login bug +1h
+remind reschedule <task>... <TIME|none> --json
+remind config --json                      # show settings (current snooze buttons)
+remind config snooze <list> --json        # set snooze buttons, 1-4 of: Nm, Nh, Nd, Nw, tomorrow
+remind config snooze default --json       # back to 15m,1h,tomorrow
 remind doctor --json [--no-notify]
 ```
+
+`<task>` = an id (`12`, `#12`) or words from the title (`login bug`). Words match open
+tasks (done/cancelled ones for `reopen`; any for `show`/`delete`) and must identify exactly
+one task.
+
+**Snooze buttons:** notifications show Done plus one button per snooze preset
+(default `15m,1h,tomorrow`; "tomorrow" = 09:00 next day). When the user asks to change
+them ("make my snooze buttons 10 minutes, 2 hours and tomorrow"), run
+`remind config snooze 10m,2h,tomorrow --json` and confirm the new buttons in one line.
+Changes apply to notifications sent from then on.
 
 - `list` defaults to open tasks, sorted by when they fire (tasks with no time last).
 - `--today` = open tasks due before the end of today, *including overdue ones*.
@@ -77,10 +110,10 @@ remind doctor --json [--no-notify]
   and clears any snooze. Both re-arm the notification.
 
 JSON shapes (stable):
-- `add`/`show`: `{"ok":true,"task":Task}`
+- `add`/`show`: `{"ok":true,"task":Task,"preview":{"will_notify","summary","body","urgency","buttons","text"}}`
 - `list`/`due`: `{"ok":true,"count":N,"tasks":[Task]}`
 - `done`/`reopen`/`cancel`/`delete`/`snooze`/`reschedule`: `{"ok":bool,"tasks":[Task],"errors":[{"id","code","message"}]}`
-- errors: `{"ok":false,"error":{"code","message"}}`
+- errors: `{"ok":false,"error":{"code","message"}}`; `ambiguous` errors add `"matches":[{"id","title","status","effective_local"}]`
 - `Task`: `id, title, context_summary, project_name, repo_path, git_branch, git_commit,
   file_refs[], status, due_at (UTC), due_local, snoozed_until, snoozed_until_local,
   effective_at, effective_local, overdue, notify_state, notify_attempts,
@@ -98,7 +131,10 @@ JSON shapes (stable):
 | "what do I need to do today?" | `remind list --today --json` (mention overdue ones first) |
 | "show tasks for this repo" | `remind list --repo --json` |
 | "mark 12 done" | `remind done 12 --json` |
+| "mark the login bug done" | `remind done login bug --json` (exit 6 → ask which one) |
 | "snooze that 1h" | `remind snooze <id> +1h --json` |
+| "change my snooze buttons to 10m, 1h, 3h" | `remind config snooze 10m,1h,3h --json` |
+| "what are my snooze buttons?" | `remind config --json` |
 | "push the refactor to Monday" | find id via `remind list --json`; now → `--local <next Monday>T09:00` → `remind reschedule <id> <resolved.local_iso> --json` |
 | "what's overdue?" | `remind list --overdue --json` |
 | "what did I finish this week?" | `remind list --status done --from <Monday 00:00 ISO> --json` (filter by completed_at) |

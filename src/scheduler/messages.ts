@@ -2,6 +2,7 @@ import type { TaskRow } from '../storage/repo.js';
 import type { Notification } from '../notifier/types.js';
 import { effectiveAt } from '../core/tasks.js';
 import { formatHuman, hhmm, localDayBounds } from '../core/time.js';
+import { DEFAULT_SNOOZE_PRESETS, presetLabel } from '../core/config.js';
 
 const CONTEXT_PREVIEW = 140;
 const GROUP_LINES = 6;
@@ -16,7 +17,9 @@ function whenLabel(at: Date, now: Date, tz: string): string {
   return at >= start ? hhmm(at, tz) : formatHuman(at, now, tz);
 }
 
-export function singleNotification(t: TaskRow, now: Date, tz: string, missed: boolean): Notification {
+export function singleNotification(
+  t: TaskRow, now: Date, tz: string, missed: boolean, presets: string[] = DEFAULT_SNOOZE_PRESETS,
+): Notification {
   const at = new Date(effectiveAt(t)!);
   const lines: string[] = [];
   lines.push(missed ? `Missed – was due ${whenLabel(at, now, tz)}` : `Due ${formatHuman(at, now, tz)}`);
@@ -32,12 +35,27 @@ export function singleNotification(t: TaskRow, now: Date, tz: string, missed: bo
     urgency: missed ? 'critical' : 'normal',
     actions: [
       { id: 'done', label: 'Done' },
-      { id: 'snooze', label: 'Snooze 1h' },
+      ...presets.map((p) => ({ id: `snooze:${p}`, label: presetLabel(p) })),
     ],
   };
 }
 
-export function groupNotification(tasks: TaskRow[], now: Date, tz: string): Notification {
+/**
+ * What the notification for this task will look like when it fires on time.
+ * Built by the same code the tick uses, so the preview cannot drift from reality.
+ * Returns null for tasks that will not notify (no due time, or not open).
+ */
+export function previewNotification(
+  t: TaskRow, tz: string, presets: string[] = DEFAULT_SNOOZE_PRESETS,
+): Notification | null {
+  const eff = effectiveAt(t);
+  if (!eff || t.status !== 'open') return null;
+  return singleNotification(t, new Date(eff), tz, false, presets);
+}
+
+export function groupNotification(
+  tasks: TaskRow[], now: Date, tz: string, presets: string[] = DEFAULT_SNOOZE_PRESETS,
+): Notification {
   const lines = tasks.slice(0, GROUP_LINES).map((t) => {
     const at = new Date(effectiveAt(t)!);
     return `• ${truncate(t.title, 60)} (was due ${whenLabel(at, now, tz)}) #${t.id}`;
@@ -49,6 +67,6 @@ export function groupNotification(tasks: TaskRow[], now: Date, tz: string): Noti
     summary: `${tasks.length} missed reminders`,
     body: lines.join('\n'),
     urgency: 'critical',
-    actions: [{ id: 'snooze', label: 'Snooze all 1h' }],
+    actions: presets.map((p) => ({ id: `snooze:${p}`, label: `${presetLabel(p)} (all)` })),
   };
 }

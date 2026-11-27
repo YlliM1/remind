@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tick } from '../src/scheduler/tick.js';
+import { previewNotification } from '../src/scheduler/messages.js';
 import { FakeNotifier } from '../src/notifier/fake.js';
 import { addTask, completeTask, rescheduleTask, snoozeTask, cancelTask, requireTask } from '../src/core/tasks.js';
 import { tmpDb } from './helpers.js';
@@ -235,4 +236,13 @@ test('a snooze during sending is not overwritten by markSent', async () => {
   const t = requireTask(db, id);
   assert.equal(t.notify_state, 'pending', 'snooze wins');
   assert.equal(t.snoozed_until, min(60).toISOString());
+});
+
+test('preview is identical to the notification actually sent on time', async () => {
+  const { db, notifier, run } = setup();
+  const id = add(db, 'previewed', T0);
+  const expected = previewNotification(requireTask(db, id), TZ);
+  await run();
+  assert.deepEqual(notifier.sent[0], expected);
+  assert.equal(previewNotification(requireTask(db, add(db, 'undated', null)), TZ), null);
 });

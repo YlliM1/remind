@@ -1,6 +1,7 @@
 import type { TaskView } from '../core/tasks.js';
 import { formatHuman, formatRelative } from '../core/time.js';
 import type { Check } from '../platform/doctor.js';
+import type { Notification } from '../notifier/types.js';
 
 const useColor = () => process.stdout.isTTY && !process.env.NO_COLOR;
 const c = (code: string, s: string) => (useColor() ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -53,6 +54,34 @@ export function taskDetail(t: TaskView, now: Date, tz: string): string {
   row('Completed', t.completed_at);
   if (t.context_summary) lines.push('', t.context_summary);
   return lines.join('\n');
+}
+
+function wrap(text: string, width: number): string[] {
+  const out: string[] = [];
+  for (const para of text.split('\n')) {
+    let line = '';
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      if (line && line.length + 1 + word.length > width) { out.push(line); line = ''; }
+      line = line ? `${line} ${word}` : word.length > width ? word.slice(0, width - 1) + '…' : word;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/** Plain-text drawing of a notification card (no colors, safe to paste in chat). */
+export function renderPreview(n: Notification | null, width = 52): string {
+  if (!n) return '(saved without a time — no notification will be sent)';
+  const lines = [...wrap(n.summary, width), ...wrap(n.body, width)];
+  const buttons = n.actions.map((a) => `[ ${a.label} ]`).join(' ');
+  const inner = Math.max(width, ...lines.map((l) => l.length), buttons.length);
+  const row = (s: string) => `│ ${s.padEnd(inner)} │`;
+  return [
+    `┌${'─'.repeat(inner + 2)}┐`,
+    ...lines.map(row),
+    ...(buttons ? [row(buttons.padStart(inner))] : []),
+    `└${'─'.repeat(inner + 2)}┘`,
+  ].join('\n');
 }
 
 export function checkLine(ch: Check): string {

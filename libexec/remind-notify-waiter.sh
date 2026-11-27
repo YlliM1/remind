@@ -43,7 +43,17 @@ while IFS= read -r -u 3 line; do
         "$notify_cmd" -a remind -u low -t 4000 -h int:transient:1 "Marked done" "#${ids//,/ #}" >/dev/null 2>&1 || true
       fi
       break ;;
+    snooze:*)
+      preset=${line#snooze:}
+      [[ $preset =~ ^([0-9]{1,4}[mhdw]|tomorrow)$ ]] || break
+      # shellcheck disable=SC2086
+      if out=$("$node" "$cli" snooze $ids_args --preset "$preset" 2>/dev/null); then
+        until=$(printf '%s\n' "$out" | sed -n 's/.* until \(.*\) (.*/\1/p' | head -1)
+        "$notify_cmd" -a remind -u low -t 4000 -h int:transient:1 "Snoozed until ${until:-later}" "#${ids//,/ #}" >/dev/null 2>&1 || true
+      fi
+      break ;;
     snooze)
+      # Notifications sent by versions before snooze presets existed.
       # shellcheck disable=SC2086
       if "$node" "$cli" snooze $ids_args +1h >/dev/null 2>&1; then
         "$notify_cmd" -a remind -u low -t 4000 -h int:transient:1 "Snoozed for 1 hour" "#${ids//,/ #}" >/dev/null 2>&1 || true
