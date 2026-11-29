@@ -2,11 +2,13 @@
 
 Tell Claude Code (or Codex) *"remind me at 3 to fix the login bug"* and you get a
 desktop notification at 15:00, with what you were working on and in which repo.
-Everything stays on your machine.
+Everything stays on your machine. Works on Linux, macOS and Windows.
 
 ## Setup
 
-Needs Linux with systemd, Node 22.13+ and `notify-send`.
+Needs Node.js 22.13+ and git.
+
+**Linux / macOS**
 
 ```bash
 git clone https://github.com/YlliM1/remind.git ~/Projects/remind
@@ -14,14 +16,22 @@ cd ~/Projects/remind
 ./install.sh
 ```
 
-Check it works:
+**Windows** (PowerShell)
+
+```powershell
+git clone https://github.com/YlliM1/remind.git $HOME\Projects\remind
+cd $HOME\Projects\remind
+npm ci; npm run build; node dist/src/cli/main.js setup
+```
+
+Then open a new terminal and check it works (sends a test notification):
 
 ```bash
 remind doctor
 ```
 
-Re-run `./install.sh` after `git pull` to update. `./uninstall.sh` removes it and asks
-before deleting your reminders.
+To update: `git pull`, then run the setup again. To remove: `remind uninstall`
+(add `--purge` to also delete your reminders).
 
 ## Use
 
@@ -31,7 +41,7 @@ In Claude Code, just ask. In Codex, start with `$remind`.
 - "remind me tomorrow to refactor this component"
 - "save this bug for later"
 - "what do I need to do today?"
-- "snooze that 1h" / "mark 12 done" / "push it to Monday"
+- "snooze that 1h" / "mark the login bug done" / "push it to Monday"
 
 After saving a reminder, the assistant shows a preview of the notification you'll get.
 
@@ -46,13 +56,15 @@ remind --help
 
 ## How it works
 
-- `install.sh` puts a `remind` command in `~/.local/bin` and installs a skill for Claude
-  Code and Codex. The skill turns what you say into `remind` commands.
-- Reminders are saved in one SQLite file: `~/.local/share/remind/remind.db`.
-- A systemd timer checks every minute and sends a notification for anything due, with
-  **Done** and snooze buttons (default 15m, 1h, tomorrow 9:00 — change with
-  `remind config snooze 10m,2h,tomorrow`). It works even when the assistant is closed.
-- Each reminder notifies once. If your laptop was asleep or off, you get them as
+- Setup installs a `remind` command and a skill for Claude Code and Codex. The skill
+  turns what you say into `remind` commands.
+- Reminders are saved in one local SQLite file.
+- A timer runs every minute (systemd on Linux, launchd on macOS, Task Scheduler on
+  Windows) and sends a notification for anything due — even when the assistant is closed.
+- On Linux, notifications have **Done** and snooze buttons (default 15m, 1h, tomorrow
+  9:00 — change with `remind config snooze 10m,2h,tomorrow`). On macOS and Windows
+  there are no buttons yet: snooze or finish through the assistant or `remind`.
+- Each reminder notifies once. If your computer was asleep or off, you get them as
   "missed" when you're back.
 
 Not working? Run `remind doctor`.

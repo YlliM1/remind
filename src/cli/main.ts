@@ -16,7 +16,8 @@ import { openDb, type DB } from '../storage/db.js';
 import type { Status, TaskRow } from '../storage/repo.js';
 import { dbPath } from '../platform/paths.js';
 import { runDoctor } from '../platform/doctor.js';
-import { NotifySendNotifier, optionsFromEnv } from '../notifier/notify-send.js';
+import { createNotifier, supportsButtons } from '../notifier/index.js';
+import { runSetup, runUninstall } from '../platform/setup.js';
 import { tick } from '../scheduler/tick.js';
 import { checkLine, dim, renderPreview, taskDetail, taskLine, where, whenText } from './format.js';
 import { previewNotification } from '../scheduler/messages.js';
@@ -41,7 +42,10 @@ Commands:
   now [--local YYYY-MM-DDTHH:MM]
                         current local time, timezone and UTC offset; with --local,
                         also the DST-correct ISO string for that local wall time
-  tick                  deliver due notifications (run by the systemd timer)
+  setup                 install the every-minute timer, the "remind" command and skills
+                        (systemd on Linux, launchd on macOS, Task Scheduler on Windows)
+  uninstall [--purge]   remove timer, command and skills; --purge also deletes reminders
+  tick                  deliver due notifications (run every minute by the timer)
   doctor [--no-notify]  check installation health
 
 TIME is either strict ISO 8601 with offset (2026-11-28T15:00:00+01:00) or relative:
@@ -131,6 +135,7 @@ function multi(
 /** Stable JSON for the notification preview; `text` is a ready-to-paste drawing. */
 function previewJson(row: TaskRow, tz: string, presets: string[]) {
   const n = previewNotification(row, tz, presets);
+  if (n && !supportsButtons()) n.actions = []; // macOS/Windows notifications have no buttons yet
   return {
     will_notify: n !== null,
     summary: n?.summary ?? null,
@@ -323,7 +328,7 @@ const commands: Record<string, Handler> = {
 
   async tick(args, ctx) {
     parse(args, {});
-    const notifier = new NotifySendNotifier(optionsFromEnv());
+    const notifier = createNotifier();
     const r = await tick({
       db: ctx.db(),
       notifier,
@@ -348,6 +353,21 @@ const commands: Record<string, Handler> = {
     const buttons = presets.map(presetLabel);
     emit(ctx, { ok: true, snooze: presets, buttons }, () =>
       `snooze  ${presets.join(",")}   (buttons: Done, ${buttons.join(", ")})`);
+    return ExitCode.OK;
+  },
+
+  setup(args, ctx) {
+    parse(args, {});
+    const r = runSetup();
+    emit(ctx, { ok: true, ...r }, () =>
+      [...r.steps.map((s) => `✓ ${s}`), ...r.warnings.map((w) => `! ${w}`), "", "Done. Check it with: remind doctor"].join("\n"));
+    return ExitCode.OK;
+  },
+
+  uninstall(args, ctx) {
+    const { values: v } = parse(args, { purge: { type: "boolean" } });
+    const r = runUninstall({ purge: !!v.purge });
+    emit(ctx, { ok: true, ...r }, () => r.steps.map((s) => `✓ ${s}`).join("\n"));
     return ExitCode.OK;
   },
 

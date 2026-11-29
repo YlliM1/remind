@@ -14,7 +14,7 @@ test('WAL mode, schema version, idempotent migrations, 0600 permissions', () => 
   const again = openDb(file);
   assert.equal(schemaVersion(again), 1);
   assert.equal((again.prepare('SELECT count(*) n FROM schema_version').get() as any).n, 1);
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   again.close();
 });
 

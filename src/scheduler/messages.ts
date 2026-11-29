@@ -4,12 +4,21 @@ import { effectiveAt } from '../core/tasks.js';
 import { formatHuman, hhmm, localDayBounds } from '../core/time.js';
 import { DEFAULT_SNOOZE_PRESETS, presetLabel } from '../core/config.js';
 
-const CONTEXT_PREVIEW = 140;
+const CONTEXT_PREVIEW = 250;
 const GROUP_LINES = 6;
 
-function truncate(s: string, n: number): string {
-  const flat = s.replace(/\s+/g, ' ').trim();
-  return flat.length <= n ? flat : flat.slice(0, n - 1).trimEnd() + '…';
+/**
+ * Shorten to at most n characters without cutting a word: prefer ending at a sentence
+ * boundary, otherwise at a word boundary, and mark the cut with "…".
+ */
+export function truncate(s: string, n: number): string {
+  const flat = s.replace(/\s+/g, " ").trim();
+  if (flat.length <= n) return flat;
+  const room = flat.slice(0, n - 1);
+  const sentenceEnd = Math.max(room.lastIndexOf(". "), room.lastIndexOf("! "), room.lastIndexOf("? "));
+  if (sentenceEnd >= n * 0.5) return flat.slice(0, sentenceEnd + 1) + " …";
+  const space = room.lastIndexOf(" ");
+  return (space > 0 ? room.slice(0, space) : room).replace(/[,;:\s]+$/, "") + "…";
 }
 
 function whenLabel(at: Date, now: Date, tz: string): string {

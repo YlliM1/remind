@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { CLI, baseEnv, fakeNotifyCmd, makeGitRepo, readNotifyLog, runCli, runCliAsync, tmpDir } from './helpers.js';
 
+const NEEDS_BASH = process.platform === 'win32' ? 'needs bash' : false;
 const FAKE_NOW = '2026-11-28T14:00:00.000Z'; // Sat 15:00 Europe/Tirane
 
 function env(extra: Record<string, string> = {}) {
@@ -130,7 +131,7 @@ test('now --json has a stable shape and --local resolves DST', () => {
   assert.equal(l.resolved.local_iso, '2027-06-01T09:00:00+02:00');
 });
 
-test('concurrent tick processes never double-send (with and without the lease lock)', async () => {
+test('concurrent tick processes never double-send (with and without the lease lock)', { skip: NEEDS_BASH }, async () => {
   for (const unsafe of [false, true]) {
     const { dir, env: e } = env();
     const { cmd, log } = fakeNotifyCmd(dir, { sleepMs: 200 });
@@ -148,7 +149,7 @@ test('concurrent tick processes never double-send (with and without the lease lo
   }
 });
 
-test('notify command failure → retry on later ticks → delivered once', () => {
+test('notify command failure → retry on later ticks → delivered once', { skip: NEEDS_BASH }, () => {
   const { dir, env: e } = env();
   const { cmd, log } = fakeNotifyCmd(dir, { failTimes: 2 });
   runCli(['add', 'retry me', '--at', '+1m', '--no-git'], { ...e, REMIND_FAKE_NOW: '2026-11-28T13:58:00.000Z' });
@@ -169,7 +170,7 @@ test('notify command failure → retry on later ticks → delivered once', () =>
   assert.equal(args.at(-2), 'retry me');
 });
 
-test('notify-send body escapes markup', () => {
+test('notify-send body escapes markup', { skip: NEEDS_BASH }, () => {
   const { dir, env: e } = env();
   const { cmd, log } = fakeNotifyCmd(dir);
   runCli(['add', 'Fix <Foo> & bar', '--at', '+1m', '--no-git'], { ...e, REMIND_FAKE_NOW: '2026-11-28T13:58:00.000Z' });
@@ -218,7 +219,7 @@ test('snooze --preset resolves intervals and "tomorrow" (09:00 local)', () => {
   assert.equal(runCli(['snooze', '1', '--preset', 'soon'], e).code, 2);
 });
 
-test('notification button waiter: preset click snoozes; garbage is ignored', () => {
+test('notification button waiter: preset click snoozes; garbage is ignored', { skip: NEEDS_BASH }, () => {
   const { dir, env: e } = env();
   runCli(['add', 'waited', '--at', '+1h', '--no-git'], e);
   // Fake notify-send that prints an id, then the clicked action (like notify-send -A does).

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tick } from '../src/scheduler/tick.js';
-import { previewNotification } from '../src/scheduler/messages.js';
+import { previewNotification, truncate } from '../src/scheduler/messages.js';
 import { FakeNotifier } from '../src/notifier/fake.js';
 import { addTask, completeTask, rescheduleTask, snoozeTask, cancelTask, requireTask } from '../src/core/tasks.js';
 import { tmpDb } from './helpers.js';
@@ -245,4 +245,16 @@ test('preview is identical to the notification actually sent on time', async () 
   await run();
   assert.deepEqual(notifier.sent[0], expected);
   assert.equal(previewNotification(requireTask(db, add(db, 'undated', null)), TZ), null);
+});
+
+test('long context is cut at a sentence or word boundary, never mid-word', () => {
+  // word boundary
+  const words = 'First sentence is here. ' + 'word '.repeat(80);
+  assert.equal(truncate(words, 250), 'First sentence is here. ' + 'word '.repeat(45).trim() + '…');
+  // sentence boundary when it keeps at least half the room
+  const sentences = 'A'.repeat(150) + '. ' + 'B'.repeat(150);
+  assert.equal(truncate(sentences, 250), 'A'.repeat(150) + '. …');
+  // a single huge word is hard-cut
+  assert.equal(truncate('x'.repeat(300), 250), 'x'.repeat(249) + '…');
+  assert.equal(truncate('fits', 250), 'fits');
 });

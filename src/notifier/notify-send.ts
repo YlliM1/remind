@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { runtimeDir } from '../platform/paths.js';
+import { hasCommand } from '../platform/exec.js';
 import type { Availability, Notification, Notifier, SendResult } from './types.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -44,10 +45,6 @@ function escapeMarkup(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function hasCommand(cmd: string): boolean {
-  const r = spawnSync('sh', ['-c', `command -v "$1" >/dev/null 2>&1`, 'sh', cmd], { timeout: 2000 });
-  return r.status === 0;
-}
 
 export class NotifySendNotifier implements Notifier {
   readonly name = 'notify-send';

@@ -1,5 +1,5 @@
 
-<!-- remind-managed-skill: installed by remind's install.sh; edits are overwritten on upgrade -->
+<!-- remind-managed-skill: written by remind (setup / plugin build); edits are overwritten on upgrade -->
 
 # remind — reminders and saved tasks
 
@@ -53,6 +53,8 @@ exact CLI calls; the CLI never parses fuzzy language.
        └─────────────────────────────────────────────────────────┘
        ```
 
+   If the summary in the box ends with "…" (cut to keep the notification small), add the
+   full `task.context_summary` on one line below the code block, so nothing is hidden.
    For a task saved without a time, `preview.text` says no notification will be sent;
    show that line instead of a box. If the user later asks how a reminder will look,
    run `remind show <id> --json` and show its `preview.text` the same way.
