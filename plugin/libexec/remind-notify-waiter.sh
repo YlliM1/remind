@@ -17,6 +17,17 @@ notify_cmd=$1
 errfile="$outbase.err"
 ids_args=${ids//,/ }
 
+# Confirmation text: the task titles from the CLI output (markup-escaped), not bare ids.
+# usage: titles_from "<remind output>" "<sed pattern capturing the title>"
+titles_from() {
+  local t
+  t=$(printf '%s\n' "$1" | sed -n "$2" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
+  local n; n=$(printf '%s\n' "$t" | grep -c .)
+  if (( n > 3 )); then t="$(printf '%s\n' "$t" | head -3)
++$((n - 3)) more"; fi
+  printf '%s' "${t:-#${ids//,/ #}}"
+}
+
 exec 3< <("$@" 2>"$errfile"; echo "__exit $?")
 
 IFS= read -r -u 3 first || first=""
@@ -39,8 +50,9 @@ while IFS= read -r -u 3 line; do
     __exit*) break ;;
     done)
       # shellcheck disable=SC2086
-      if "$node" "$cli" done $ids_args >/dev/null 2>&1; then
-        "$notify_cmd" -a remind -u low -t 4000 -h int:transient:1 "Marked done" "#${ids//,/ #}" >/dev/null 2>&1 || true
+      if out=$("$node" "$cli" done $ids_args 2>/dev/null); then
+        "$notify_cmd" -a remind -u low -t 4000 -h int:transient:1 "Marked done" \
+          "$(titles_from "$out" 's/^Done #[0-9]* "\(.*\)"$/\1/p')" >/dev/null 2>&1 || true
       fi
       break ;;
     snooze:*)
@@ -49,7 +61,8 @@ while IFS= read -r -u 3 line; do
       # shellcheck disable=SC2086
       if out=$("$node" "$cli" snooze $ids_args --preset "$preset" 2>/dev/null); then
         until=$(printf '%s\n' "$out" | sed -n 's/.* until \(.*\) (.*/\1/p' | head -1)
-        "$notify_cmd" -a remind -u low -t 4000 -h int:transient:1 "Snoozed until ${until:-later}" "#${ids//,/ #}" >/dev/null 2>&1 || true
+        "$notify_cmd" -a remind -u low -t 4000 -h int:transient:1 "Snoozed until ${until:-later}" \
+          "$(titles_from "$out" 's/^Snoozed #[0-9]* "\(.*\)" until .*/\1/p')" >/dev/null 2>&1 || true
       fi
       break ;;
     snooze)

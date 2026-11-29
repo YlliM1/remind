@@ -130,6 +130,10 @@ test('the plugin bundle is self-contained and /remind:setup hands the Claude ski
   // An older install put the skill in ~/.claude/skills; the plugin setup removes that copy.
   assert.equal(spawnSync(process.execPath, [CLI, 'setup'], { env, encoding: 'utf8' }).status, 0);
   assert.ok(fs.existsSync(path.join(home, '.claude', 'skills', 'remind', 'SKILL.md')));
+  // The plugin is now installed in Claude Code:
+  fs.mkdirSync(path.join(home, '.claude', 'plugins'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude', 'plugins', 'installed_plugins.json'),
+    JSON.stringify({ version: 2, plugins: { 'remind@remind': [{ scope: 'user' }] } }));
   const s = run('setup', '--from-plugin');
   assert.equal(s.status, 0, s.stderr);
   assert.ok(!fs.existsSync(path.join(home, '.claude', 'skills', 'remind', 'SKILL.md')), 'no duplicate skill');
@@ -151,4 +155,34 @@ test('the plugin bundle is self-contained and /remind:setup hands the Claude ski
   assert.equal(none.status, 0);
   assert.equal(none.stdout, '');
   assert.ok(!fs.existsSync(path.join(fresh.home, '.local')), 'nothing installed');
+});
+
+test('Codex: one remind skill — from the plugin when it is installed, standalone otherwise', () => {
+  const { home, env } = asUser('linux');
+  const codex = path.join(home, '.codex');
+  const skill = path.join(codex, 'skills', 'remind', 'SKILL.md');
+  fs.mkdirSync(codex, { recursive: true });
+  const setup = () => spawnSync(process.execPath, [CLI, 'setup', '--json'], { env, encoding: 'utf8' });
+
+  // No Codex plugin: standalone skill.
+  assert.equal(setup().status, 0);
+  assert.ok(fs.existsSync(skill));
+
+  // Plugin installed and enabled: standalone copy removed, not re-added.
+  fs.mkdirSync(path.join(codex, 'plugins', 'cache', 'remind', 'remind', 'local'), { recursive: true });
+  fs.writeFileSync(path.join(codex, 'config.toml'), 'model = "x"\n\n[plugins."remind@remind"]\nenabled = true\n\n[other]\na = 1\n');
+  const r = setup();
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(skill), 'no duplicate Codex skill');
+  assert.ok(JSON.parse(r.stdout).steps.includes('Codex skill → provided by the remind plugin'));
+  assert.equal(setup().status, 0);
+  assert.ok(!fs.existsSync(skill));
+
+  // Plugin disabled: standalone skill comes back.
+  fs.writeFileSync(path.join(codex, 'config.toml'), '[plugins."remind@remind"]\nenabled = false\n');
+  assert.equal(setup().status, 0);
+  assert.ok(fs.existsSync(skill));
+
+  // Claude Code is unaffected by the Codex plugin.
+  assert.ok(fs.existsSync(path.join(home, '.claude', 'skills', 'remind', 'SKILL.md')));
 });

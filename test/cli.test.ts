@@ -221,10 +221,12 @@ test('snooze --preset resolves intervals and "tomorrow" (09:00 local)', () => {
 
 test('notification button waiter: preset click snoozes; garbage is ignored', { skip: NEEDS_BASH }, () => {
   const { dir, env: e } = env();
-  runCli(['add', 'waited', '--at', '+1h', '--no-git'], e);
-  // Fake notify-send that prints an id, then the clicked action (like notify-send -A does).
+  runCli(['add', 'Fix <login> & redirect', '--at', '+1h', '--no-git'], e);
+  // Fake notify-send: logs the last two args (summary, body) of each call, prints an id,
+  // then the clicked action (like notify-send -A does).
   const fake = path.join(dir, 'fake-click');
-  fs.writeFileSync(fake, '#!/usr/bin/env bash\necho 42\necho "$FAKE_CLICK"\n', { mode: 0o755 });
+  const log = path.join(dir, 'popups.log');
+  fs.writeFileSync(fake, `#!/usr/bin/env bash\nprintf '%s | %s\\n' "\${@: -2:1}" "\${@: -1}" >> "${log}"\necho 42\necho "\$FAKE_CLICK"\n`, { mode: 0o755 });
   const waiter = path.resolve(CLI, '../../../../libexec/remind-notify-waiter.sh');
   const run = (click: string) => spawnSync('bash', [waiter, path.join(dir, 'out'), '1', process.execPath, CLI, '--', fake, 'x', 'y'],
     { env: { ...e, FAKE_CLICK: click }, encoding: 'utf8' });
@@ -235,6 +237,11 @@ test('notification button waiter: preset click snoozes; garbage is ignored', { s
   assert.equal(runCli(['show', '1', '--json'], e).json.task.snoozed_until_local, '2026-11-28T18:00:00+01:00');
   run('done');
   assert.equal(runCli(['show', '1', '--json'], e).json.task.status, 'done');
+  // Confirmation pop-ups name the task (markup-escaped), not just its id.
+  const popups = fs.readFileSync(log, 'utf8');
+  assert.match(popups, /^Snoozed until today 18:00 \| Fix &lt;login&gt; &amp; redirect$/m);
+  assert.match(popups, /^Marked done \| Fix &lt;login&gt; &amp; redirect$/m);
+  assert.doesNotMatch(popups, /\| #1$/m);
 });
 
 test('tasks can be addressed by title words instead of ids', () => {

@@ -47,6 +47,26 @@ remind doctor
 To update: `git pull`, then run the setup again. To remove: `remind uninstall`
 (add `--purge` to also delete your reminders).
 
+**Codex plugin** — in a terminal:
+
+```bash
+codex plugin marketplace add YlliM1/remind
+codex plugin add remind@remind
+```
+
+Then, in a new Codex session, ask it to *"set up remind"* (this runs the plugin's setup
+skill; approve it when Codex asks to run outside its sandbox — setup has to register the
+timer). Skip this step if remind is already set up on the machine, e.g. from Claude Code:
+both assistants share the same reminders. Update with
+`codex plugin marketplace upgrade remind`; remove with `codex plugin remove remind@remind`.
+
+Without the Codex plugin, any setup above also gives Codex the remind skill
+(`~/.codex/skills/remind`). Either way, start your request with `$remind`:
+
+```
+$remind remind me in 20 minutes to check the build
+```
+
 ## Use
 
 In Claude Code, just ask. In Codex, start with `$remind`.

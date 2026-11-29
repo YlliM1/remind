@@ -9,6 +9,7 @@ import { createNotifier } from '../notifier/index.js';
 import { whichCommand } from './exec.js';
 import { binDir, binPath, currentOS, dataDir, dbPath, libDir } from './paths.js';
 import { schedulerForOS } from './scheduler.js';
+import { claudePluginInstalled, codexPluginInstalled } from './setup.js';
 export async function runDoctor(db, now, opts) {
     const checks = [];
     const add = (name, status, detail) => checks.push({ name, status, detail });
@@ -76,13 +77,15 @@ export async function runDoctor(db, now, opts) {
     // Assistant skills
     const home = os.homedir();
     const claudeSkill = path.join(home, '.claude', 'skills', 'remind', 'SKILL.md');
-    if (fs.existsSync(path.join(dataDir(), 'claude-plugin')))
-        add('claude', 'ok', 'skill provided by the remind Claude Code plugin');
+    if (claudePluginInstalled())
+        add('claude', 'ok', 'skill provided by the remind plugin');
     else if (fs.existsSync(claudeSkill))
         add('claude', 'ok', `skill ${claudeSkill}`);
     else if (fs.existsSync(path.join(home, '.claude')))
         add('claude', 'warn', 'no remind skill for Claude Code — run: remind setup');
-    if (fs.existsSync(path.join(home, '.codex'))) {
+    if (codexPluginInstalled())
+        add('codex', 'ok', 'skill provided by the remind plugin');
+    else if (fs.existsSync(path.join(home, '.codex'))) {
         const codexSkill = path.join(home, '.codex', 'skills', 'remind', 'SKILL.md');
         add('codex', fs.existsSync(codexSkill) ? 'ok' : 'warn', fs.existsSync(codexSkill) ? `skill ${codexSkill}` : `missing ${codexSkill} — run: remind setup`);
     }

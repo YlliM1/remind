@@ -144,11 +144,60 @@ export function skillText(adapter, root = PACKAGE_ROOT) {
 }
 function skillDirs() {
     const home = os.homedir();
+    const claudeHome = process.env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
+    const codexHome = process.env.CODEX_HOME || path.join(home, ".codex");
     return {
-        claude: path.join(home, '.claude', 'skills', 'remind'),
-        codex: path.join(home, '.codex', 'skills', 'remind'),
-        codexHome: path.join(home, '.codex'),
+        claudeHome,
+        codexHome,
+        claude: path.join(claudeHome, "skills", "remind"),
+        codex: path.join(codexHome, "skills", "remind"),
     };
+}
+/** The remind plugin is installed in Claude Code (listed in installed_plugins.json). */
+export function claudePluginInstalled() {
+    try {
+        const file = path.join(skillDirs().claudeHome, "plugins", "installed_plugins.json");
+        const j = JSON.parse(fs.readFileSync(file, "utf8"));
+        return (j.plugins?.["remind@remind"]?.length ?? 0) > 0;
+    }
+    catch {
+        return false;
+    }
+}
+/** The remind plugin is installed in Codex (enabled in config.toml and present in its cache). */
+export function codexPluginInstalled() {
+    const home = skillDirs().codexHome;
+    try {
+        const cfg = fs.readFileSync(path.join(home, "config.toml"), "utf8");
+        const block = /^\[plugins\."remind@remind"\]\s*\n((?:(?!\[).*\n?)*)/m.exec(cfg);
+        if (!block || /^\s*enabled\s*=\s*false/m.test(block[1] ?? ""))
+            return false;
+        return fs.existsSync(path.join(home, "plugins", "cache", "remind", "remind"));
+    }
+    catch {
+        return false;
+    }
+}
+/**
+ * Each assistant gets exactly one remind skill: from its plugin if the plugin is installed
+ * (our old standalone copy is then removed), otherwise a standalone copy written by setup.
+ */
+function syncSkills(r) {
+    const dirs = skillDirs();
+    if (claudePluginInstalled()) {
+        removeSkill(dirs.claude, r, "the remind plugin provides this skill in Claude Code");
+        r.steps.push("Claude Code skill → provided by the remind plugin");
+    }
+    else {
+        installSkill(dirs.claude, skillText("claude-code"), r);
+    }
+    if (codexPluginInstalled()) {
+        removeSkill(dirs.codex, r, "the remind plugin provides this skill in Codex");
+        r.steps.push("Codex skill → provided by the remind plugin");
+    }
+    else if (fs.existsSync(dirs.codexHome)) {
+        installSkill(dirs.codex, skillText("codex"), r);
+    }
 }
 function isOurSkill(dir) {
     try {
@@ -178,10 +227,6 @@ function removeSkill(dir, r, why) {
     catch { /* not empty */ }
     r.steps.push(`removed ${dir} (${why})`);
 }
-/** Marker in the data dir: Claude Code gets its skill from the plugin, not ~/.claude/skills. */
-function pluginMarker() {
-    return path.join(dataDir(), "claude-plugin");
-}
 function installedBuildId() {
     try {
         return fs.readFileSync(path.join(libDir(), ".build-id"), "utf8").trim();
@@ -192,15 +237,14 @@ function installedBuildId() {
 }
 export function runSetup(opts = {}) {
     const r = { steps: [], warnings: [], changed: false };
-    const dirs = skillDirs();
     if (opts.ifInstalled) {
         const current = installedBuildId();
         if (!current || !isOurProgramDir(libDir()) || current === buildId(PACKAGE_ROOT))
             return r;
         copyProgram();
-        if (fs.existsSync(dirs.codexHome))
-            installSkill(dirs.codex, skillText("codex"), r);
-        r.steps.unshift(`remind: updated the installed program in ${libDir()} to match the plugin`);
+        syncSkills(r);
+        r.steps.length = 0; // the hook only reports the program update
+        r.steps.push(`remind: updated the installed program in ${libDir()} to match the plugin`);
         r.changed = true;
         return r;
     }
@@ -228,18 +272,8 @@ export function runSetup(opts = {}) {
     const scheduler = schedulerForOS();
     scheduler.install({ node, cli });
     r.steps.push(`${scheduler.name} → runs "remind tick" every minute`);
-    if (opts.fromPlugin) {
-        fs.writeFileSync(pluginMarker(), "Claude Code gets the remind skill from the plugin.\n");
-        removeSkill(dirs.claude, r, "the Claude Code plugin provides this skill");
-    }
-    else if (fs.existsSync(pluginMarker())) {
-        r.steps.push("Claude Code skill: provided by the remind plugin");
-    }
-    else {
-        installSkill(dirs.claude, skillText("claude-code"), r);
-    }
-    if (fs.existsSync(dirs.codexHome))
-        installSkill(dirs.codex, skillText('codex'), r);
+    syncSkills(r);
+    fs.rmSync(path.join(dataDir(), "claude-plugin"), { force: true }); // marker used by an earlier version
     r.changed = true;
     return r;
 }
@@ -268,7 +302,7 @@ export function runUninstall(opts = {}) {
     const dirs = skillDirs();
     removeSkill(dirs.claude, r, 'uninstall');
     removeSkill(dirs.codex, r, 'uninstall');
-    fs.rmSync(pluginMarker(), { force: true });
+    fs.rmSync(path.join(dataDir(), "claude-plugin"), { force: true });
     if (opts.purge) {
         // Delete only remind's own files, never the whole folder (it may be shared via REMIND_DATA_DIR).
         const data = dataDir();

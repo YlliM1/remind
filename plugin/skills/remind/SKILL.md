@@ -4,8 +4,9 @@ description: Create, list, snooze, reschedule and complete reminders and saved t
 ---
 
 > **Running the CLI:** use `remind …`. If the shell says `remind` is not found, run the
-> same commands as `node "${CLAUDE_PLUGIN_ROOT}/dist/src/cli/main.js" …` and tell the user
-> once: "Run /remind:setup so reminders actually pop up as notifications."
+> same commands as `node "<plugin folder>/dist/src/cli/main.js" …`, where `<plugin folder>` is
+> `${CLAUDE_PLUGIN_ROOT}` (or, if that is not filled in, the folder two levels above this
+> SKILL.md), and tell the user once: "Run the remind setup skill so reminders actually pop up."
 
 <!-- remind-managed-skill: written by remind (setup / plugin build); edits are overwritten on upgrade -->
 
