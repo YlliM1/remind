@@ -5,14 +5,44 @@ import { migrations } from './migrations.js';
 
 export type DB = DatabaseSync;
 
+function isBusy(e: unknown): boolean {
+  const err = e as { errcode?: number; message?: string };
+  return err?.errcode === 5 || err?.errcode === 6 || /database is locked|database table is locked|SQLITE_BUSY/i.test(String(err?.message));
+}
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Some steps (turning on WAL for a brand-new file, first-time migrations) need a short
+ * exclusive lock and can fail with "database is locked" instead of waiting, e.g. when the
+ * timer's first tick and a `remind add` create the database at the same moment. Retry them.
+ */
+function withBusyRetry<T>(fn: () => T, totalMs = 10_000): T {
+  const deadline = Date.now() + totalMs;
+  for (let delay = 20; ; delay = Math.min(delay * 2, 250)) {
+    try {
+      return fn();
+    } catch (e) {
+      if (!isBusy(e) || Date.now() + delay > deadline) throw e;
+      sleepSync(delay);
+    }
+  }
+}
+
 export function openDb(file: string): DB {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file, { timeout: 5000 });
-  db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA busy_timeout = 5000');
+  withBusyRetry(() => {
+    // WAL is stored in the file: only switch once (switching needs an exclusive lock).
+    const mode = (db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode;
+    if (mode.toLowerCase() !== 'wal' && file !== ':memory:') db.exec('PRAGMA journal_mode = WAL');
+  });
   db.exec('PRAGMA synchronous = NORMAL');
   db.exec('PRAGMA foreign_keys = ON');
-  db.exec('PRAGMA busy_timeout = 5000');
-  migrate(db);
+  withBusyRetry(() => migrate(db));
   if (file !== ':memory:') {
     try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
   }

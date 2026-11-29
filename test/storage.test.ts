@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { openDb, schemaVersion } from '../src/storage/db.js';
 import { addTask, requireTask } from '../src/core/tasks.js';
 import { acquireLock, releaseLock } from '../src/scheduler/lock.js';
@@ -47,4 +48,22 @@ test('lease lock: exclusive, released, and expires', () => {
   assert.equal(acquireLock(db, 'tick', 'B', new Date(t.getTime() + 61_000), 60_000), true, 'expired lease is taken over');
   releaseLock(db, 'tick', 'B');
   assert.equal(acquireLock(db, 'tick', 'C', t, 60_000), true);
+});
+
+test('many processes creating a brand-new database at once all succeed', async () => {
+  const { spawn } = await import('node:child_process');
+  const { CLI, tmpDir } = await import('./helpers.js');
+  for (let round = 0; round < 5; round++) {
+    const dir = tmpDir();
+    const env = { ...process.env, REMIND_DB: path.join(dir, 'remind.db'), REMIND_ACTIONS: '0', REMIND_SESSION_CHECK: '0', TZ: 'Europe/Tirane' };
+    const runs = Array.from({ length: 8 }, (_, i) => new Promise<{ code: number | null; err: string }>((resolve) => {
+      const args = i % 2 ? ['tick', '--quiet'] : ['add', `task ${i}`, '--no-git'];
+      const p = spawn(process.execPath, [CLI, ...args], { env });
+      let err = '';
+      p.stderr.on('data', (d) => (err += d));
+      p.on('exit', (code) => resolve({ code, err }));
+    }));
+    const results = await Promise.all(runs);
+    for (const r of results) assert.equal(r.code, 0, r.err);
+  }
 });
