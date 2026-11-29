@@ -5,7 +5,7 @@ import { localTimeZone, parseTimeInput, wallTimeOf, wallTimeToDate } from './tim
  * Snooze presets are the snooze buttons on notifications. A preset is a relative
  * interval ("15m", "2h", "1d", "1w") or "tomorrow" (09:00 local the next day).
  */
-export const DEFAULT_SNOOZE_PRESETS = ['15m', '1h', 'tomorrow'];
+export const DEFAULT_SNOOZE_PRESETS = ['1h', 'tomorrow'];
 export const MAX_SNOOZE_PRESETS = 4;
 const KEY = 'snooze_presets';
 export function normalizePreset(raw) {

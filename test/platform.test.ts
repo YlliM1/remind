@@ -104,7 +104,7 @@ test('Windows launcher runs node hidden with quoted paths', () => {
 });
 
 test('macOS and Windows previews show no buttons; Linux does', () => {
-  for (const [os, buttons] of [['linux', ['Done', 'Snooze 15m', 'Snooze 1h', 'Tomorrow 9:00']], ['darwin', []], ['win32', []]] as const) {
+  for (const [os, buttons] of [['linux', ['Done', 'Snooze 1h', 'Tomorrow 9:00']], ['darwin', []], ['win32', []]] as const) {
     const { run } = asUser(os);
     const r = run('add', 'Preview me', '--at', '+1h', '--no-git');
     assert.equal(r.code, 0, r.stderr);
@@ -144,10 +144,20 @@ test('the plugin bundle is self-contained and /remind:setup hands the Claude ski
   // SessionStart hook: silent when current, updates when the installed copy is stale.
   assert.equal(run('setup', '--if-installed').stdout, '');
   const lib = path.join(home, '.local', 'lib', 'remind');
+  // A *newer* install (higher release, e.g. from the repo or the other assistant's updated
+  // plugin) is never replaced by this older plugin copy.
+  fs.writeFileSync(path.join(lib, '.build-id'), 'newer-build\n');
+  fs.writeFileSync(path.join(lib, '.release'), '999\n');
+  assert.equal(run('setup', '--if-installed').stdout, '', 'no downgrade');
+  assert.equal(fs.readFileSync(path.join(lib, '.build-id'), 'utf8').trim(), 'newer-build');
+
+  // An *older* install is updated.
   fs.writeFileSync(path.join(lib, '.build-id'), 'old\n');
+  fs.writeFileSync(path.join(lib, '.release'), '0\n');
   const upd = run('setup', '--if-installed');
   assert.match(upd.stdout, /updated the installed program/);
   assert.notEqual(fs.readFileSync(path.join(lib, '.build-id'), 'utf8').trim(), 'old');
+  assert.ok(Number(fs.readFileSync(path.join(lib, '.release'), 'utf8')) >= 1, 'release recorded');
 
   // Hook does nothing when setup never ran.
   const fresh = asUser('linux');

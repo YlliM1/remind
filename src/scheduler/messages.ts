@@ -42,6 +42,8 @@ export function singleNotification(
     body: lines.join('\n'),
     urgency: missed ? 'critical' : 'normal',
     actions: [
+      // Resume reopens the conversation (or repo) the reminder came from; useless without either.
+      ...(t.session_id || t.repo_path ? [{ id: 'resume', label: 'Resume' }] : []),
       { id: 'done', label: 'Done' },
       ...presets.map((p) => ({ id: `snooze:${p}`, label: presetLabel(p) })),
     ],

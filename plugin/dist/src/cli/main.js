@@ -3,8 +3,12 @@ import { parseArgs } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ExitCode, RemindError, usage, invalid, notFound } from '../core/errors.js';
+import { ExitCode, RemindError, usage, invalid, notFound, envError } from '../core/errors.js';
 import { detectGit, currentRepoRoot } from '../core/git.js';
+import { detectSession } from '../core/session.js';
+import { planResume } from '../core/resume.js';
+import { runLaunch, terminalLaunch } from '../platform/terminal.js';
+import { whichCommand } from '../platform/exec.js';
 import { addTask, cancelTask, completeTask, queryTasks, removeTask, reopenTask, requireTask, rescheduleTask, snoozeTask, toView, findByTitle, } from '../core/tasks.js';
 import { formatHuman, formatRelative, localTimeZone, nowInfo, parseTimeInput, resolveLocalWallTime, toLocalIso, } from '../core/time.js';
 import { getMeta, openDb, setMeta } from '../storage/db.js';
@@ -30,7 +34,10 @@ Commands:
   done <task>...        reopen <task>...      cancel <task>...     delete <task>...
   reschedule <task>... <TIME|none>
   snooze <task>... <TIME>      (or: snooze <task>... --preset 15m|tomorrow)
-  config [snooze <list>|snooze default|update-check on|off]
+  resume <task> [--print] [--with claude|codex]
+                        reopen the assistant conversation the reminder came from, in a
+                        new terminal, with a briefing of what changed (--print: briefing only)
+  config [snooze <list>|snooze default|update-check on|off|resume-with claude|codex|auto|resume-mode continue|fork]
                         show settings; set the snooze buttons, e.g. config snooze 10m,1h,3h,tomorrow
   due [--within +2h]    open tasks due now (or within a window)
   now [--local YYYY-MM-DDTHH:MM]
@@ -169,6 +176,7 @@ const commands = {
             'file-ref': { type: 'string', multiple: true }, project: { type: 'string' },
             branch: { type: 'string' }, commit: { type: 'string' }, 'repo-path': { type: 'string' },
             'no-git': { type: 'boolean' }, cwd: { type: 'string' },
+            'no-session': { type: 'boolean' },
         });
         const title = positionals.join(' ');
         if (!title.trim())
@@ -180,6 +188,8 @@ const commands = {
         }
         const cwd = v.cwd ? path.resolve(v.cwd) : process.cwd();
         const g = v['no-git'] ? { repo_path: null, project_name: null, git_branch: null, git_commit: null } : detectGit(cwd);
+        // Remember the assistant conversation this came from, so Resume can reopen it.
+        const session = v['no-session'] ? null : detectSession();
         const row = addTask(ctx.db(), {
             title,
             context: v.context ?? null,
@@ -189,6 +199,7 @@ const commands = {
             repoPath: v['repo-path'] ? path.resolve(v['repo-path']) : g.repo_path,
             branch: v.branch ?? g.git_branch,
             commit: v.commit ?? g.git_commit,
+            ...(session ? { assistant: session.assistant, sessionId: session.session_id } : {}),
         }, ctx.now);
         const t = toView(row, ctx.now, ctx.tz);
         const preview = previewJson(row, ctx.tz, getSnoozePresets(ctx.db()));
@@ -288,6 +299,49 @@ const commands = {
         }
         return multi(ctx, ids, 'snooze', (db, id) => snoozeTask(db, id, until, ctx.now), (t) => `Snoozed #${t.id} "${t.title}" until ${formatHuman(until, ctx.now, ctx.tz)} (${formatRelative(until, ctx.now)}) — ${t.snoozed_until_local}`);
     },
+    resume(args, ctx) {
+        const { values: v, positionals } = parse(args, { print: { type: "boolean" }, with: { type: "string" } });
+        if (v.with && v.with !== "claude" && v.with !== "codex")
+            throw usage("--with must be claude or codex");
+        // Prefer open reminders when matching by title; fall back to finished ones.
+        let ids;
+        try {
+            ids = targets(ctx, positionals, "open", "resume");
+        }
+        catch (e) {
+            if (!(e instanceof RemindError) || e.code !== "not_found")
+                throw e;
+            ids = targets(ctx, positionals, "all", "resume");
+        }
+        if (ids.length !== 1)
+            throw usage("usage: remind resume <id|title words> [--print] [--with claude|codex]");
+        const task = requireTask(ctx.db(), ids[0]);
+        const configured = getMeta(ctx.db(), "resume_with");
+        const fallback = configured === "codex" || configured === "claude"
+            ? configured
+            : (whichCommand("claude") || !whichCommand("codex") ? "claude" : "codex");
+        const fork = getMeta(ctx.db(), "resume_mode") === "fork";
+        const plan = planResume(task, ctx.now, ctx.tz, { ...(v.with ? { with: v.with } : {}), fallback, fork });
+        const summary = {
+            assistant: plan.assistant, resumed: plan.resumed, cwd: plan.cwd,
+            session_id: plan.resumed ? task.session_id : null, note: plan.note,
+        };
+        if (v.print) {
+            // For "resume …" inside an assistant chat: the briefing only, no new window.
+            emit(ctx, { ok: true, task: toView(task, ctx.now, ctx.tz), ...summary, briefing: plan.prompt }, () => plan.prompt);
+            return ExitCode.OK;
+        }
+        const launch = terminalLaunch(plan.cwd, plan.argv);
+        if (!launch)
+            throw envError(`no terminal found to open; run it yourself in ${plan.cwd}: ${plan.argv[0]}${plan.resumed ? " --resume …" : ""}`);
+        const r = runLaunch(launch);
+        if (!r.ok)
+            throw envError(`could not open a terminal: ${r.error}`);
+        const name = plan.assistant === "claude" ? "Claude Code" : "Codex";
+        emit(ctx, { ok: true, task: toView(task, ctx.now, ctx.tz), ...summary }, () => `Opening ${name} in a new terminal (${plan.cwd}) — ${plan.resumed ? "continuing the conversation this reminder came from" : "new conversation with a briefing"}` +
+            (plan.note && !plan.resumed ? `\n(${plan.note})` : ""));
+        return ExitCode.OK;
+    },
     due(args, ctx) {
         const { values: v } = parse(args, { within: { type: 'string' } });
         // Window end is inclusive: "--within +2h" includes a task due exactly 2h from now.
@@ -328,8 +382,20 @@ const commands = {
     config(args, ctx) {
         const { positionals } = parse(args, {});
         const [key, value] = positionals;
-        if (key && key !== "snooze" && key !== "update-check")
-            throw usage(`unknown setting "${key}" (available: snooze, update-check)`);
+        if (key && !["snooze", "update-check", "resume-with", "resume-mode"].includes(key))
+            throw usage(`unknown setting "${key}" (available: snooze, update-check, resume-with, resume-mode)`);
+        if (key === "resume-mode" && value !== undefined) {
+            if (value !== "continue" && value !== "fork")
+                throw usage("resume-mode must be continue or fork");
+            setMeta(ctx.db(), "resume_mode", value);
+        }
+        const resumeMode = getMeta(ctx.db(), "resume_mode") ?? "continue";
+        if (key === "resume-with" && value !== undefined) {
+            if (value !== "claude" && value !== "codex" && value !== "auto")
+                throw usage("resume-with must be claude, codex or auto");
+            setMeta(ctx.db(), "resume_with", value);
+        }
+        const resumeWith = getMeta(ctx.db(), "resume_with") ?? "auto";
         let presets = getSnoozePresets(ctx.db());
         if (key === "snooze" && value !== undefined) {
             presets = setSnoozePresets(ctx.db(), value === "default" ? null : parsePresetList(positionals.slice(1).join(",")));
@@ -341,7 +407,10 @@ const commands = {
         }
         const updateCheck = getMeta(ctx.db(), "update_check") === "off" ? "off" : "on";
         const buttons = presets.map(presetLabel);
-        emit(ctx, { ok: true, snooze: presets, buttons, update_check: updateCheck }, () => `snooze        ${presets.join(",")}   (buttons: Done, ${buttons.join(", ")})\nupdate-check  ${updateCheck}   (plugin: hint at session start when a newer version exists)`);
+        emit(ctx, { ok: true, snooze: presets, buttons, update_check: updateCheck, resume_with: resumeWith, resume_mode: resumeMode }, () => `snooze        ${presets.join(",")}   (buttons: Done, ${buttons.join(", ")})\n` +
+            `update-check  ${updateCheck}   (plugin: hint at session start when a newer version exists)\n` +
+            `resume-with   ${resumeWith}   (assistant for reminders not created in a conversation)` + "\n" +
+            `resume-mode   ${resumeMode}   (continue: same conversation; fork: a copy, original untouched)`);
         return ExitCode.OK;
     },
     setup(args, ctx) {

@@ -24,6 +24,10 @@ export function baseEnv(dbFile: string, extra: Record<string, string> = {}): Nod
     REMIND_DB: dbFile,
     TZ: 'Europe/Tirane',
     REMIND_ACTIONS: '0',
+    // Tests must not inherit the session of the assistant running them.
+    CLAUDE_CODE_SESSION_ID: '',
+    CODEX_THREAD_ID: '',
+    CODEX_SESSION_ID: '',
     REMIND_SESSION_CHECK: '0',
     NO_COLOR: '1',
     ...extra,

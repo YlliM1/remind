@@ -31,7 +31,7 @@ function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) walk(p, out);
-    else if (path.relative(out.root, p) !== '.version') out.push(p);
+    else if (!['.version', '.release'].includes(path.relative(out.root, p))) out.push(p);
   }
   return out;
 }
@@ -43,4 +43,10 @@ for (const f of files) {
   h.update(fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n'));
   h.update('\0');
 }
-fs.writeFileSync(path.join(out, '.version'), h.digest('hex').slice(0, 12) + '\n');
+const version = h.digest('hex').slice(0, 12);
+const read = (f) => { try { return fs.readFileSync(path.join(out, f), 'utf8').trim(); } catch { return ''; } };
+// plugin/.release: a number that only goes up when the plugin's content changes. Installed
+// copies compare it so they are only ever replaced by a *newer* plugin, never downgraded.
+const release = read('.version') === version ? Number(read('.release') || 1) : Number(read('.release') || 0) + 1;
+fs.writeFileSync(path.join(out, '.version'), version + '\n');
+fs.writeFileSync(path.join(out, '.release'), String(release) + '\n');

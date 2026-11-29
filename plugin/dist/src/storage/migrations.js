@@ -41,4 +41,12 @@ export const migrations = [
       );
     `,
     },
+    {
+        // Which assistant conversation created the task, so "Resume" can reopen it.
+        version: 2,
+        sql: `
+      ALTER TABLE tasks ADD COLUMN assistant TEXT CHECK (assistant IN ('claude', 'codex'));
+      ALTER TABLE tasks ADD COLUMN session_id TEXT;
+    `,
+    },
 ];

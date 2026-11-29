@@ -39,6 +39,8 @@ export function toView(t, now, tz = localTimeZone()) {
         last_notify_error: t.last_notify_error,
         notify_gave_up: t.notify_state === 'failed' && t.notify_attempts >= MAX_NOTIFY_ATTEMPTS,
         last_notified_at: t.last_notified_at,
+        assistant: t.assistant ?? null,
+        session_id: t.session_id ?? null,
         created_at: t.created_at,
         updated_at: t.updated_at,
         completed_at: t.completed_at,
@@ -54,6 +56,8 @@ export function addTask(db, input, now) {
         git_commit: cleanName('commit', input.commit ?? undefined),
         file_refs: cleanFileRefs(input.fileRefs ?? []),
         due_at: input.due ? input.due.toISOString() : null,
+        assistant: input.sessionId ? (input.assistant ?? null) : null,
+        session_id: input.assistant ? (input.sessionId ?? null) : null,
     }, now.toISOString());
 }
 export function requireTask(db, id) {

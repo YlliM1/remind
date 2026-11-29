@@ -80,6 +80,18 @@ function isEmptyDir(dir) {
         return false;
     }
 }
+/** Release number of a program folder: plugin/.release (or .release in an installed copy). */
+export function releaseOf(root) {
+    for (const f of ['.release', path.join('plugin', '.release')]) {
+        try {
+            const n = Number(fs.readFileSync(path.join(root, f), 'utf8').trim());
+            if (Number.isFinite(n))
+                return n;
+        }
+        catch { /* try next */ }
+    }
+    return 0;
+}
 /** Copy the program to the stable lib dir (staged, then swapped in). */
 function copyProgram() {
     const target = libDir();
@@ -96,6 +108,7 @@ function copyProgram() {
             fs.cpSync(src, path.join(stage, rel), { recursive: true });
     }
     fs.writeFileSync(path.join(stage, '.build-id'), buildId(PACKAGE_ROOT) + '\n');
+    fs.writeFileSync(path.join(stage, '.release'), String(releaseOf(PACKAGE_ROOT)) + '\n');
     if (currentOS() !== 'win32') {
         for (const f of fs.readdirSync(path.join(stage, 'libexec')))
             fs.chmodSync(path.join(stage, 'libexec', f), 0o755);
@@ -240,6 +253,10 @@ export function runSetup(opts = {}) {
     if (opts.ifInstalled) {
         const current = installedBuildId();
         if (!current || !isOurProgramDir(libDir()) || current === buildId(PACKAGE_ROOT))
+            return r;
+        // Only ever move forward: never replace a newer install (e.g. from the repo, or from the
+        // other assistant's already-updated plugin) with an older plugin copy.
+        if (releaseOf(PACKAGE_ROOT) <= releaseOf(libDir()))
             return r;
         copyProgram();
         syncSkills(r);

@@ -182,10 +182,10 @@ test('add shows a notification preview by default; show --preview reproduces it'
   const { env: e } = env({ REMIND_PLATFORM: 'linux' }); // Linux shows buttons
   const a = runCli(['add', 'Fix login redirect', '--at', '+2h', '--context', 'Users land on /home after login.', '--no-git', '--json'], e).json;
   assert.equal(a.preview.will_notify, true);
-  assert.deepEqual(a.preview.buttons, ['Done', 'Snooze 15m', 'Snooze 1h', 'Tomorrow 9:00']);
+  assert.deepEqual(a.preview.buttons, ['Done', 'Snooze 1h', 'Tomorrow 9:00']);
   assert.match(a.preview.text, /│ Fix login redirect +│/);
   assert.match(a.preview.text, /│ Due today 17:00 +│/);
-  assert.match(a.preview.text, /\[ Done \] \[ Snooze 15m \] \[ Snooze 1h \] \[ Tomorrow 9:00 \]/);
+  assert.match(a.preview.text, /\[ Done \] \[ Snooze 1h \] \[ Tomorrow 9:00 \]/);
   assert.match(runCli(['add', 'Fix login redirect', '--at', '+2h', '--no-git'], e).stdout, /┌─+┐/);
   assert.equal(runCli(['show', String(a.task.id), '--preview'], e).stdout.trim(), a.preview.text);
   const u = runCli(['add', 'Undated', '--no-git', '--json'], e).json;
@@ -195,7 +195,7 @@ test('add shows a notification preview by default; show --preview reproduces it'
 
 test('config snooze: custom presets change buttons, validate, and reset', () => {
   const { env: e } = env({ REMIND_PLATFORM: 'linux' }); // Linux shows buttons
-  assert.deepEqual(runCli(['config', '--json'], e).json.snooze, ['15m', '1h', 'tomorrow']);
+  assert.deepEqual(runCli(['config', '--json'], e).json.snooze, ['1h', 'tomorrow']);
   const c = runCli(['config', 'snooze', '10m,+3h', '2d', '--json'], e).json;
   assert.deepEqual(c.snooze, ['10m', '3h', '2d']);
   assert.deepEqual(c.buttons, ['Snooze 10m', 'Snooze 3h', 'Snooze 2d']);
@@ -205,7 +205,7 @@ test('config snooze: custom presets change buttons, validate, and reset', () => 
     assert.equal(runCli(['config', 'snooze', bad], e).code, 2, bad);
   }
   assert.equal(runCli(['config', 'colour', 'red'], e).code, 2);
-  assert.deepEqual(runCli(['config', 'snooze', 'default', '--json'], e).json.snooze, ['15m', '1h', 'tomorrow']);
+  assert.deepEqual(runCli(['config', 'snooze', 'default', '--json'], e).json.snooze, ['1h', 'tomorrow']);
 });
 
 test('snooze --preset resolves intervals and "tomorrow" (09:00 local)', () => {

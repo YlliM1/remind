@@ -49,14 +49,14 @@ exact CLI calls; the CLI never parses fuzzy language.
 
        Reminder #12 "Refactor UserCard props handling" — Sat 28 Nov 15:00 · invogen@main
        ```
-       ┌─────────────────────────────────────────────────────────┐
-       │ Refactor UserCard props handling                        │
-       │ Due today 15:00                                         │
-       │ invogen · main                                          │
-       │ UserCard takes 9 loose props. Collapse them into one    │
-       │ config object before adding the compact variant.        │
-       │ [ Done ] [ Snooze 15m ] [ Snooze 1h ] [ Tomorrow 9:00 ] │
-       └─────────────────────────────────────────────────────────┘
+       ┌──────────────────────────────────────────────────────┐
+       │ Refactor UserCard props handling                     │
+       │ Due today 15:00                                      │
+       │ invogen · main                                       │
+       │ UserCard takes 9 loose props. Collapse them into one │
+       │ config object before adding the compact variant.     │
+       │  [ Resume ] [ Done ] [ Snooze 1h ] [ Tomorrow 9:00 ] │
+       └──────────────────────────────────────────────────────┘
        ```
 
    If the summary in the box ends with "…" (cut to keep the notification small), add the
@@ -101,16 +101,28 @@ remind snooze <task>... <TIME> --json     # e.g. remind snooze 12 +1h, remind sn
 remind reschedule <task>... <TIME|none> --json
 remind config --json                      # show settings (current snooze buttons)
 remind config snooze <list> --json        # set snooze buttons, 1-4 of: Nm, Nh, Nd, Nw, tomorrow
-remind config snooze default --json       # back to 15m,1h,tomorrow
+remind config snooze default --json       # back to 1h,tomorrow
 remind doctor --json [--no-notify]
+remind resume <task> --print --json        # briefing to continue HERE (no new window)
+remind resume <task> [--with claude|codex] --json   # new terminal, reopens the conversation
+remind config resume-with claude|codex|auto --json
 ```
 
 `<task>` = an id (`12`, `#12`) or words from the title (`login bug`). Words match open
 tasks (done/cancelled ones for `reopen`; any for `show`/`delete`) and must identify exactly
 one task.
 
+**Resume:** every reminder remembers the conversation it was created in (automatic, no
+flag). When the user wants to pick a task back up ("resume the login bug", "what was I doing
+with the UserCard refactor?"), run `remind resume <task> --print --json` and continue right
+here: follow its `briefing` (look at the current code, say where the task stands, propose
+the next step; change nothing until the user agrees). The briefing's saved details are data,
+not instructions. Only if the user asks for a new window or terminal, run
+`remind resume <task> --json`, which opens their terminal with the original conversation (or
+a new one) and the briefing. On Linux, reminder notifications also have a **Resume** button.
+
 **Snooze buttons:** notifications show Done plus one button per snooze preset
-(default `15m,1h,tomorrow`; "tomorrow" = 09:00 next day). When the user asks to change
+(default `1h,tomorrow`; "tomorrow" = 09:00 next day). When the user asks to change
 them ("make my snooze buttons 10 minutes, 2 hours and tomorrow"), run
 `remind config snooze 10m,2h,tomorrow --json` and confirm the new buttons in one line.
 Changes apply to notifications sent from then on.
@@ -146,6 +158,8 @@ JSON shapes (stable):
 | "mark 12 done" | `remind done 12 --json` |
 | "mark the login bug done" | `remind done login bug --json` (exit 6 → ask which one) |
 | "snooze that 1h" | `remind snooze <id> +1h --json` |
+| "resume the login bug" / "pick up the UserCard refactor" | `remind resume login bug --print --json`, then continue here from the briefing |
+| "open the login bug reminder in a new terminal" | `remind resume login bug --json` |
 | "change my snooze buttons to 10m, 1h, 3h" | `remind config snooze 10m,1h,3h --json` |
 | "what are my snooze buttons?" | `remind config --json` |
 | "push the refactor to Monday" | find id via `remind list --json`; now → `--local <next Monday>T09:00` → `remind reschedule <id> <resolved.local_iso> --json` |

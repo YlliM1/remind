@@ -21,6 +21,8 @@ export interface TaskRow {
   notify_claimed_at: string | null;
   last_notified_at: string | null;
   snoozed_until: string | null;
+  assistant: "claude" | "codex" | null;
+  session_id: string | null;
   created_at: string;
   updated_at: string;
   completed_at: string | null;
@@ -35,6 +37,8 @@ export interface NewTask {
   git_commit: string | null;
   file_refs: string[];
   due_at: string | null;
+  assistant?: "claude" | "codex" | null;
+  session_id?: string | null;
 }
 
 export const EFFECTIVE = 'coalesce(snoozed_until, due_at)';
@@ -43,8 +47,8 @@ export function insertTask(db: DB, t: NewTask, nowIso: string): TaskRow {
   return db
     .prepare(
       `INSERT INTO tasks (title, context_summary, project_name, repo_path, git_branch, git_commit,
-                          file_refs, due_at, status, notify_state, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?) RETURNING *`,
+                          file_refs, due_at, status, notify_state, assistant, session_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?) RETURNING *`,
     )
     .get(
       t.title,
@@ -55,7 +59,9 @@ export function insertTask(db: DB, t: NewTask, nowIso: string): TaskRow {
       t.git_commit,
       JSON.stringify(t.file_refs),
       t.due_at,
-      t.due_at ? 'pending' : 'none',
+      t.due_at ? "pending" : "none",
+      t.assistant ?? null,
+      t.session_id ?? null,
       nowIso,
       nowIso,
     ) as unknown as TaskRow;
