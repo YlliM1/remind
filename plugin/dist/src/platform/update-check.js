@@ -30,9 +30,11 @@ export function pluginAssistant(root = PACKAGE_ROOT) {
         return 'codex';
     return null;
 }
-export function installedVersion(root = PACKAGE_ROOT) {
+/** Release number of the running plugin (plugin/.release; only ever increases). */
+export function installedRelease(root = PACKAGE_ROOT) {
     try {
-        return fs.readFileSync(path.join(root, '.version'), 'utf8').trim() || null;
+        const n = Number(fs.readFileSync(path.join(root, ".release"), "utf8").trim());
+        return Number.isFinite(n) && n > 0 ? n : null;
     }
     catch {
         return null;
@@ -56,8 +58,8 @@ export function marketplaceUrl(assistant) {
         : path.join(codexHome(), '.tmp', 'marketplaces', 'remind');
     return fs.existsSync(clone) ? git(['-C', clone, 'remote', 'get-url', 'origin'], 5000) : null;
 }
-/** plugin/.version of the latest commit at `url`, or null if it can't be read. */
-export function fetchLatestVersion(url, repoDir = path.join(dataDir(), 'update-check.git')) {
+/** plugin/.release of the latest commit at `url`, or null if it can't be read. */
+export function fetchLatestRelease(url, repoDir = path.join(dataDir(), "update-check.git")) {
     if (!fs.existsSync(path.join(repoDir, 'HEAD'))) {
         fs.mkdirSync(repoDir, { recursive: true, mode: 0o700 });
         if (git(['init', '--bare', '-q', repoDir]) === null)
@@ -65,7 +67,9 @@ export function fetchLatestVersion(url, repoDir = path.join(dataDir(), 'update-c
     }
     if (git(['-C', repoDir, 'fetch', '-q', '--depth', '1', '--filter=blob:none', '--no-tags', url, 'HEAD']) === null)
         return null;
-    return git(['-C', repoDir, 'cat-file', '-p', 'FETCH_HEAD:plugin/.version']);
+    const raw = git(["-C", repoDir, "cat-file", "-p", "FETCH_HEAD:plugin/.release"]);
+    const n = Number(raw);
+    return raw && Number.isFinite(n) && n > 0 ? n : null;
 }
 /** Returns the hint to print, or null. Fetches at most once a day; failures are silent. */
 export function checkForUpdate(assistant, installed, deps) {
@@ -88,7 +92,8 @@ export function checkForUpdate(assistant, installed, deps) {
         catch { /* best effort */ }
         latest = latest ?? cache?.latest ?? null;
     }
-    if (!latest || latest === installed)
+    // Release numbers only go up, so a stale cached value can never claim an update.
+    if (!latest || typeof latest !== "number" || latest <= installed)
         return null;
     return assistant === 'claude'
         ? 'remind: a newer version of the remind plugin is available. Tell the user once, briefly: ' +
@@ -103,7 +108,7 @@ export function updateHint() {
         if (process.env.REMIND_UPDATE_CHECK === '0')
             return null;
         const assistant = pluginAssistant();
-        const installed = installedVersion();
+        const installed = installedRelease();
         if (!assistant || !installed)
             return null;
         const url = marketplaceUrl(assistant);
@@ -112,7 +117,7 @@ export function updateHint() {
         return checkForUpdate(assistant, installed, {
             now: new Date(),
             cacheFile: path.join(dataDir(), 'update-check.json'),
-            fetchLatest: () => fetchLatestVersion(url),
+            fetchLatest: () => fetchLatestRelease(url),
         });
     }
     catch {

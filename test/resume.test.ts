@@ -72,7 +72,7 @@ test('the briefing reports commits, changed files and a branch switch since the 
   assert.match(b, /now on branch feature\/pay \(the reminder was saved on main\)/);
   assert.match(b, /Don't change anything yet\./);
   assert.equal(r.json.resumed, false);
-  assert.equal(r.json.cwd, repo);
+  assert.equal(fs.realpathSync.native(r.json.cwd), fs.realpathSync.native(repo));
 });
 
 test('resume reopens the original Claude Code conversation (forked) from its own folder', () => {
