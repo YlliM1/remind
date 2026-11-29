@@ -22,3 +22,25 @@ fs.writeFileSync(path.join(out, 'package.json'), JSON.stringify({
 const { skillText } = await import(pathToFileURL(path.join(root, 'dist/src/platform/setup.js')).href);
 fs.mkdirSync(path.join(out, 'skills', 'remind'), { recursive: true });
 fs.writeFileSync(path.join(out, 'skills', 'remind', 'SKILL.md'), skillText('plugin', root).replace(/\r\n/g, '\n'));
+
+// plugin/.version: a hash of everything in plugin/ (except this file). Installed copies
+// compare it with the latest one on GitHub to tell the user when an update exists —
+// commits that do not change the plugin (README, tests) do not count as updates.
+import { createHash } from 'node:crypto';
+function walk(dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p, out);
+    else if (path.relative(out.root, p) !== '.version') out.push(p);
+  }
+  return out;
+}
+const files = walk(out, Object.assign([], { root: out }));
+const h = createHash('sha256');
+for (const f of files) {
+  h.update(path.relative(out, f).split(path.sep).join('/'));
+  h.update('\0');
+  h.update(fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n'));
+  h.update('\0');
+}
+fs.writeFileSync(path.join(out, '.version'), h.digest('hex').slice(0, 12) + '\n');

@@ -12,12 +12,13 @@ import {
 import {
   formatHuman, formatRelative, localTimeZone, nowInfo, parseTimeInput, resolveLocalWallTime, toLocalIso,
 } from '../core/time.js';
-import { openDb, type DB } from '../storage/db.js';
+import { getMeta, openDb, setMeta, type DB } from '../storage/db.js';
 import type { Status, TaskRow } from '../storage/repo.js';
 import { dbPath } from '../platform/paths.js';
 import { runDoctor } from '../platform/doctor.js';
 import { createNotifier, supportsButtons } from '../notifier/index.js';
 import { runSetup, runUninstall } from '../platform/setup.js';
+import { updateHint } from '../platform/update-check.js';
 import { tick } from '../scheduler/tick.js';
 import { checkLine, dim, renderPreview, taskDetail, taskLine, where, whenText } from './format.js';
 import { previewNotification } from '../scheduler/messages.js';
@@ -36,7 +37,7 @@ Commands:
   done <task>...        reopen <task>...      cancel <task>...     delete <task>...
   reschedule <task>... <TIME|none>
   snooze <task>... <TIME>      (or: snooze <task>... --preset 15m|tomorrow)
-  config [snooze <list>|snooze default]
+  config [snooze <list>|snooze default|update-check on|off]
                         show settings; set the snooze buttons, e.g. config snooze 10m,1h,3h,tomorrow
   due [--within +2h]    open tasks due now (or within a window)
   now [--local YYYY-MM-DDTHH:MM]
@@ -345,14 +346,19 @@ const commands: Record<string, Handler> = {
   config(args, ctx) {
     const { positionals } = parse(args, {});
     const [key, value] = positionals;
-    if (key && key !== "snooze") throw usage(`unknown setting "${key}" (available: snooze)`);
+    if (key && key !== "snooze" && key !== "update-check") throw usage(`unknown setting "${key}" (available: snooze, update-check)`);
     let presets = getSnoozePresets(ctx.db());
     if (key === "snooze" && value !== undefined) {
       presets = setSnoozePresets(ctx.db(), value === "default" ? null : parsePresetList(positionals.slice(1).join(",")));
     }
+    if (key === "update-check" && value !== undefined) {
+      if (value !== "on" && value !== "off") throw usage("update-check must be on or off");
+      setMeta(ctx.db(), "update_check", value);
+    }
+    const updateCheck = getMeta(ctx.db(), "update_check") === "off" ? "off" : "on";
     const buttons = presets.map(presetLabel);
-    emit(ctx, { ok: true, snooze: presets, buttons }, () =>
-      `snooze  ${presets.join(",")}   (buttons: Done, ${buttons.join(", ")})`);
+    emit(ctx, { ok: true, snooze: presets, buttons, update_check: updateCheck }, () =>
+      `snooze        ${presets.join(",")}   (buttons: Done, ${buttons.join(", ")})\nupdate-check  ${updateCheck}   (plugin: hint at session start when a newer version exists)`);
     return ExitCode.OK;
   },
 
@@ -360,8 +366,14 @@ const commands: Record<string, Handler> = {
     const { values: v } = parse(args, { "from-plugin": { type: "boolean" }, "if-installed": { type: "boolean" } });
     const r = runSetup({ fromPlugin: !!v["from-plugin"], ifInstalled: !!v["if-installed"] });
     if (v["if-installed"]) {
-      // Runs from the plugin's SessionStart hook: print one line only when something changed.
-      if (r.changed) emit(ctx, { ok: true, ...r }, () => r.steps[0] ?? null);
+      // Runs from the plugin's SessionStart hook: print only when there is something to say.
+      const lines: string[] = [];
+      if (r.changed && r.steps[0]) lines.push(r.steps[0]);
+      // Read the opt-out without creating a database for someone who never set remind up.
+      const optedOut = fs.existsSync(dbPath()) && getMeta(ctx.db(), "update_check") === "off";
+      const hint = optedOut ? null : updateHint();
+      if (hint) lines.push(hint);
+      if (lines.length) emit(ctx, { ok: true, ...r, update_hint: hint }, () => lines.join("\n"));
       return ExitCode.OK;
     }
     emit(ctx, { ok: true, ...r }, () =>

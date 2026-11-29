@@ -306,7 +306,7 @@ export function runUninstall(opts = {}) {
     if (opts.purge) {
         // Delete only remind's own files, never the whole folder (it may be shared via REMIND_DATA_DIR).
         const data = dataDir();
-        for (const name of ['remind.db', 'remind.db-wal', 'remind.db-shm', 'remind.db-journal', 'tick.log', 'remind-tick.vbs', 'run']) {
+        for (const name of ['remind.db', 'remind.db-wal', 'remind.db-shm', 'remind.db-journal', 'tick.log', 'remind-tick.vbs', 'run', 'update-check.git', 'update-check.json']) {
             fs.rmSync(path.join(data, name), { recursive: true, force: true });
         }
         for (const sub of ['app', 'bin']) {

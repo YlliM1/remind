@@ -28,7 +28,9 @@ claude plugin update remind@remind
 and restart Claude Code.
 
 Or turn on auto-update for the `remind` marketplace in `/plugin`. The next session refreshes
-the installed program.
+the installed program. You don't have to remember to check: once a day, at the start of a
+session, remind looks at GitHub and the assistant tells you when a newer version exists
+(`remind config update-check off` to turn that off).
 The repository is private: the machine needs git access to it (e.g. `gh auth login`
 and `gh auth setup-git`). Remove with `/remind:uninstall`.
 
