@@ -17,8 +17,18 @@ Needs Node.js 22.13+ and git.
 ```
 
 `/remind:setup` installs the every-minute timer and the `remind` command, then sends a
-test notification. To update: `/plugin` → Installed → remind → Update now (or turn on
-auto-update for the `remind` marketplace); the next session refreshes the installed program.
+test notification. To update, refresh the marketplace first (otherwise Claude Code keeps
+saying "On latest version"), then update the plugin, in a terminal:
+
+```bash
+claude plugin marketplace update remind
+claude plugin update remind@remind
+```
+
+and restart Claude Code.
+
+Or turn on auto-update for the `remind` marketplace in `/plugin`. The next session refreshes
+the installed program.
 The repository is private: the machine needs git access to it (e.g. `gh auth login`
 and `gh auth setup-git`). Remove with `/remind:uninstall`.
 
