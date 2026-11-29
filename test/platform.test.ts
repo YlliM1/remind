@@ -116,3 +116,39 @@ test('the notification waiter script is valid bash', { skip: isWin && 'bash not 
   const waiter = path.resolve(CLI, '../../../../libexec/remind-notify-waiter.sh');
   assert.equal(spawnSync('bash', ['-n', waiter]).status, 0);
 });
+
+test('the plugin bundle is self-contained and /remind:setup hands the Claude skill to the plugin', () => {
+  const pluginRoot = path.resolve(CLI, '../../../../plugin');
+  const pluginCli = path.join(pluginRoot, 'dist', 'src', 'cli', 'main.js');
+  assert.ok(fs.existsSync(pluginCli), 'plugin/dist is built');
+  for (const absent of ['node_modules', 'package-lock.json', 'src', 'test']) {
+    assert.ok(!fs.existsSync(path.join(pluginRoot, absent)), `plugin/ has no ${absent}`);
+  }
+  const { home, env } = asUser('linux');
+  const run = (...args: string[]) => spawnSync(process.execPath, [pluginCli, ...args], { env, encoding: 'utf8' });
+
+  // An older install put the skill in ~/.claude/skills; the plugin setup removes that copy.
+  assert.equal(spawnSync(process.execPath, [CLI, 'setup'], { env, encoding: 'utf8' }).status, 0);
+  assert.ok(fs.existsSync(path.join(home, '.claude', 'skills', 'remind', 'SKILL.md')));
+  const s = run('setup', '--from-plugin');
+  assert.equal(s.status, 0, s.stderr);
+  assert.ok(!fs.existsSync(path.join(home, '.claude', 'skills', 'remind', 'SKILL.md')), 'no duplicate skill');
+  // A later plain setup keeps it that way.
+  assert.equal(spawnSync(process.execPath, [CLI, 'setup'], { env, encoding: 'utf8' }).status, 0);
+  assert.ok(!fs.existsSync(path.join(home, '.claude', 'skills', 'remind', 'SKILL.md')));
+
+  // SessionStart hook: silent when current, updates when the installed copy is stale.
+  assert.equal(run('setup', '--if-installed').stdout, '');
+  const lib = path.join(home, '.local', 'lib', 'remind');
+  fs.writeFileSync(path.join(lib, '.build-id'), 'old\n');
+  const upd = run('setup', '--if-installed');
+  assert.match(upd.stdout, /updated the installed program/);
+  assert.notEqual(fs.readFileSync(path.join(lib, '.build-id'), 'utf8').trim(), 'old');
+
+  // Hook does nothing when setup never ran.
+  const fresh = asUser('linux');
+  const none = spawnSync(process.execPath, [pluginCli, 'setup', '--if-installed'], { env: fresh.env, encoding: 'utf8' });
+  assert.equal(none.status, 0);
+  assert.equal(none.stdout, '');
+  assert.ok(!fs.existsSync(path.join(fresh.home, '.local')), 'nothing installed');
+});

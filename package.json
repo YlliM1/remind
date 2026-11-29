@@ -11,7 +11,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p .",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p . && node scripts/build-plugin.mjs",
     "typecheck": "tsc -p . --noEmit",
     "test": "npm run build && node --test --test-concurrency=1 \"dist/test/**/*.test.js\"",
     "setup": "node dist/src/cli/main.js setup"

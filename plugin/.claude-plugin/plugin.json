@@ -1,0 +1,8 @@
+{
+  "name": "remind",
+  "description": "Local, context-aware reminders: \"remind me at 3 to fix the login bug\" → a desktop notification with the repo, branch and a short summary. Linux, macOS and Windows.",
+  "author": { "name": "YlliM1" },
+  "repository": "https://github.com/YlliM1/remind",
+  "license": "MIT",
+  "keywords": ["reminders", "tasks", "notifications", "productivity"]
+}

@@ -357,8 +357,13 @@ const commands: Record<string, Handler> = {
   },
 
   setup(args, ctx) {
-    parse(args, {});
-    const r = runSetup();
+    const { values: v } = parse(args, { "from-plugin": { type: "boolean" }, "if-installed": { type: "boolean" } });
+    const r = runSetup({ fromPlugin: !!v["from-plugin"], ifInstalled: !!v["if-installed"] });
+    if (v["if-installed"]) {
+      // Runs from the plugin's SessionStart hook: print one line only when something changed.
+      if (r.changed) emit(ctx, { ok: true, ...r }, () => r.steps[0] ?? null);
+      return ExitCode.OK;
+    }
     emit(ctx, { ok: true, ...r }, () =>
       [...r.steps.map((s) => `✓ ${s}`), ...r.warnings.map((w) => `! ${w}`), "", "Done. Check it with: remind doctor"].join("\n"));
     return ExitCode.OK;

@@ -1,0 +1,17 @@
+{
+  "description": "After a plugin update, refresh remind's installed program — only if /remind:setup was run before. Silent when nothing changed.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/src/cli/main.js\" setup --if-installed",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

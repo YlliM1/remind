@@ -50,7 +50,7 @@ function walk(dir: string, out: string[] = []): string[] {
 /** Content hash of the program files; decides whether an installed copy is stale. */
 export function buildId(root: string): string {
   const h = createHash('sha256');
-  for (const rel of PAYLOAD) {
+  for (const rel of PAYLOAD.filter((p) => p !== "package.json")) {
     const p = path.join(root, rel);
     if (!fs.existsSync(p)) continue;
     const files = fs.statSync(p).isDirectory() ? walk(p) : [p];
@@ -142,7 +142,7 @@ function addToWindowsUserPath(dir: string): boolean {
   return r.status === 0;
 }
 
-export function skillText(adapter: "claude-code" | "codex", root = PACKAGE_ROOT): string {
+export function skillText(adapter: "claude-code" | "codex" | "plugin", root = PACKAGE_ROOT): string {
   return fs.readFileSync(path.join(root, 'adapters', adapter, 'header.md'), 'utf8') +
     fs.readFileSync(path.join(root, 'adapters', 'shared', 'skill-body.md'), 'utf8');
 }
@@ -180,9 +180,35 @@ function removeSkill(dir: string, r: SetupResult, why: string): void {
 
 // ---------------------------------------------------------------- setup / uninstall
 
-export function runSetup(): SetupResult {
+export interface SetupOptions {
+  /** Run by /remind:setup in the Claude Code plugin: the plugin provides the Claude skill. */
+  fromPlugin?: boolean;
+  /** SessionStart hook: refresh the installed program only if setup ran before and it is stale. */
+  ifInstalled?: boolean;
+}
+
+/** Marker in the data dir: Claude Code gets its skill from the plugin, not ~/.claude/skills. */
+function pluginMarker(): string {
+  return path.join(dataDir(), "claude-plugin");
+}
+
+function installedBuildId(): string | null {
+  try { return fs.readFileSync(path.join(libDir(), ".build-id"), "utf8").trim(); } catch { return null; }
+}
+
+export function runSetup(opts: SetupOptions = {}): SetupResult {
   const r: SetupResult = { steps: [], warnings: [], changed: false };
   const dirs = skillDirs();
+
+  if (opts.ifInstalled) {
+    const current = installedBuildId();
+    if (!current || !isOurProgramDir(libDir()) || current === buildId(PACKAGE_ROOT)) return r;
+    copyProgram();
+    if (fs.existsSync(dirs.codexHome)) installSkill(dirs.codex, skillText("codex"), r);
+    r.steps.unshift(`remind: updated the installed program in ${libDir()} to match the plugin`);
+    r.changed = true;
+    return r;
+  }
 
   const [major, minor] = process.versions.node.split('.').map(Number) as [number, number];
   if (major < 22 || (major === 22 && minor < 13)) throw new Error(`Node ${process.version} is too old; remind needs Node 22.13 or newer`);
@@ -208,7 +234,14 @@ export function runSetup(): SetupResult {
   scheduler.install({ node, cli });
   r.steps.push(`${scheduler.name} → runs "remind tick" every minute`);
 
-  installSkill(dirs.claude, skillText('claude-code'), r);
+  if (opts.fromPlugin) {
+    fs.writeFileSync(pluginMarker(), "Claude Code gets the remind skill from the plugin.\n");
+    removeSkill(dirs.claude, r, "the Claude Code plugin provides this skill");
+  } else if (fs.existsSync(pluginMarker())) {
+    r.steps.push("Claude Code skill: provided by the remind plugin");
+  } else {
+    installSkill(dirs.claude, skillText("claude-code"), r);
+  }
   if (fs.existsSync(dirs.codexHome)) installSkill(dirs.codex, skillText('codex'), r);
 
   r.changed = true;
@@ -238,6 +271,7 @@ export function runUninstall(opts: { purge?: boolean } = {}): SetupResult {
   const dirs = skillDirs();
   removeSkill(dirs.claude, r, 'uninstall');
   removeSkill(dirs.codex, r, 'uninstall');
+  fs.rmSync(pluginMarker(), { force: true });
   if (opts.purge) {
     // Delete only remind's own files, never the whole folder (it may be shared via REMIND_DATA_DIR).
     const data = dataDir();

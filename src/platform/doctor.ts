@@ -8,7 +8,7 @@ import { MAX_NOTIFY_ATTEMPTS } from '../core/tasks.js';
 import { formatRelative, toLocalIso } from '../core/time.js';
 import { createNotifier } from '../notifier/index.js';
 import { whichCommand } from './exec.js';
-import { binDir, binPath, currentOS, dbPath, libDir } from './paths.js';
+import { binDir, binPath, currentOS, dataDir, dbPath, libDir } from './paths.js';
 import { schedulerForOS } from './scheduler.js';
 
 export type CheckStatus = 'ok' | 'warn' | 'fail';
@@ -84,7 +84,8 @@ export async function runDoctor(db: DB, now: Date, opts: { notify: boolean }): P
   // Assistant skills
   const home = os.homedir();
   const claudeSkill = path.join(home, '.claude', 'skills', 'remind', 'SKILL.md');
-  if (fs.existsSync(claudeSkill)) add('claude', 'ok', `skill ${claudeSkill}`);
+  if (fs.existsSync(path.join(dataDir(), 'claude-plugin'))) add('claude', 'ok', 'skill provided by the remind Claude Code plugin');
+  else if (fs.existsSync(claudeSkill)) add('claude', 'ok', `skill ${claudeSkill}`);
   else if (fs.existsSync(path.join(home, '.claude'))) add('claude', 'warn', 'no remind skill for Claude Code — run: remind setup');
   if (fs.existsSync(path.join(home, '.codex'))) {
     const codexSkill = path.join(home, '.codex', 'skills', 'remind', 'SKILL.md');

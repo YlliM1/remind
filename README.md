@@ -8,7 +8,21 @@ Everything stays on your machine. Works on Linux, macOS and Windows.
 
 Needs Node.js 22.13+ and git.
 
-**Linux / macOS**
+**Claude Code plugin** (recommended) — in Claude Code:
+
+```
+/plugin marketplace add YlliM1/remind
+/plugin install remind@remind
+/remind:setup
+```
+
+`/remind:setup` installs the every-minute timer and the `remind` command, then sends a
+test notification. To update: `/plugin` → Installed → remind → Update now (or turn on
+auto-update for the `remind` marketplace); the next session refreshes the installed program.
+The repository is private: the machine needs git access to it (e.g. `gh auth login`
+and `gh auth setup-git`). Remove with `/remind:uninstall`.
+
+**Without the plugin — Linux / macOS**
 
 ```bash
 git clone https://github.com/YlliM1/remind.git ~/Projects/remind
@@ -16,7 +30,7 @@ cd ~/Projects/remind
 ./install.sh
 ```
 
-**Windows** (PowerShell)
+**Without the plugin — Windows** (PowerShell)
 
 ```powershell
 git clone https://github.com/YlliM1/remind.git $HOME\Projects\remind

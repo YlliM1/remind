@@ -1,0 +1,11 @@
+{
+  "name": "remind",
+  "owner": { "name": "YlliM1" },
+  "plugins": [
+    {
+      "name": "remind",
+      "source": "./plugin",
+      "description": "Local, context-aware reminders and saved tasks with desktop notifications."
+    }
+  ]
+}
