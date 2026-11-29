@@ -42,7 +42,7 @@ test('fires due tasks once, not future ones, not undated', async () => {
   assert.equal(notifier.sent[0]!.urgency, 'normal');
   assert.match(notifier.sent[0]!.body, /Due today 15:00/);
   assert.match(notifier.sent[0]!.body, /demo · main/);
-  assert.match(notifier.sent[0]!.body, new RegExp(`#${due}`));
+  assert.doesNotMatch(notifier.sent[0]!.body, /#\d/, "no task id in the notification");
   assert.equal(requireTask(db, due).notify_state, 'sent');
 
   // Following ticks: no repeats.

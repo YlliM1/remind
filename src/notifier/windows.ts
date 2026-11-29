@@ -34,8 +34,8 @@ export class WindowsNotifier implements Notifier {
   async send(n: Notification): Promise<SendResult> {
     const lines = n.body.split('\n');
     // Toasts show a title plus two text lines: "Due … · project · branch" and the context.
-    const t2 = lines.slice(0, -1).filter((l, i) => i < 2).join(' · ');
-    const t3 = [...lines.slice(2, -1), lines.at(-1)].filter(Boolean).join(' ');
+    const t2 = lines.slice(0, 2).join(' · ');
+    const t3 = lines.slice(2).join(' ');
     const r = spawnSync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT],

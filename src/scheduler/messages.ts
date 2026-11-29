@@ -35,7 +35,6 @@ export function singleNotification(
   const where = [t.project_name, t.git_branch].filter(Boolean).join(' · ');
   if (where) lines.push(where);
   if (t.context_summary) lines.push(truncate(t.context_summary, CONTEXT_PREVIEW));
-  lines.push(`#${t.id}`);
   return {
     kind: 'single',
     taskIds: [t.id],
@@ -67,7 +66,7 @@ export function groupNotification(
 ): Notification {
   const lines = tasks.slice(0, GROUP_LINES).map((t) => {
     const at = new Date(effectiveAt(t)!);
-    return `• ${truncate(t.title, 60)} (was due ${whenLabel(at, now, tz)}) #${t.id}`;
+    return `• ${truncate(t.title, 60)} (was due ${whenLabel(at, now, tz)})`;
   });
   if (tasks.length > GROUP_LINES) lines.push(`+${tasks.length - GROUP_LINES} more — remind list --overdue`);
   return {

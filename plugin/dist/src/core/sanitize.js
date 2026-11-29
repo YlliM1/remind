@@ -46,7 +46,7 @@ export function cleanContext(raw) {
     if (c.includes('```'))
         throw invalid('context must be a concise summary; code blocks are not allowed');
     if (c.length > LIMITS.context)
-        throw invalid(`context too long (${c.length} > ${LIMITS.context} chars); write a 2–5 sentence summary`);
+        throw invalid(`context too long (${c.length} > ${LIMITS.context} chars); keep it to a few sentences about the task`);
     assertNoSecrets('context', c);
     return c;
 }

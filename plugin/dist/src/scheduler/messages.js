@@ -31,7 +31,6 @@ export function singleNotification(t, now, tz, missed, presets = DEFAULT_SNOOZE_
         lines.push(where);
     if (t.context_summary)
         lines.push(truncate(t.context_summary, CONTEXT_PREVIEW));
-    lines.push(`#${t.id}`);
     return {
         kind: 'single',
         taskIds: [t.id],
@@ -58,7 +57,7 @@ export function previewNotification(t, tz, presets = DEFAULT_SNOOZE_PRESETS) {
 export function groupNotification(tasks, now, tz, presets = DEFAULT_SNOOZE_PRESETS) {
     const lines = tasks.slice(0, GROUP_LINES).map((t) => {
         const at = new Date(effectiveAt(t));
-        return `• ${truncate(t.title, 60)} (was due ${whenLabel(at, now, tz)}) #${t.id}`;
+        return `• ${truncate(t.title, 60)} (was due ${whenLabel(at, now, tz)})`;
     });
     if (tasks.length > GROUP_LINES)
         lines.push(`+${tasks.length - GROUP_LINES} more — remind list --overdue`);

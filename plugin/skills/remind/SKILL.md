@@ -34,9 +34,16 @@ exact CLI calls; the CLI never parses fuzzy language.
    **DST:** the offset in `remind now` is today's. For any absolute date, get the right
    offset with `remind now --json --local YYYY-MM-DDTHH:MM` and use `resolved.local_iso`
    verbatim. This is the safest way to build every absolute time.
-3. **Write a self-contained `--context`** (2–5 sentences) that someone could act on days
-   later without this conversation: what to do, why, and where (component, endpoint,
-   symptom, decision made). Put concrete file paths / symbols in `--file-ref` (repeatable),
+3. **`--context` says only what the task is about** — the facts someone needs to act on it
+   days later without this conversation: what to do, why, and where (component, endpoint,
+   symptom, decision made). 1–4 short sentences; fewer is better.
+   - Never write about the reminder itself: no due time ("scheduled for noon"), no "so you
+     don't forget", no "this reminder…", no restating that it was planned for later.
+   - Don't pad or repeat the title. If the user gave nothing beyond the title (e.g. "remind
+     me at 12 to send an email"), leave `--context` out entirely.
+   - Good: "Reply to Arta about the Q4 invoice: confirm the 12% discount and attach the PDF."
+     Bad: "Send the email you planned. This reminder is scheduled for noon so it is not forgotten."
+   Put concrete file paths / symbols in `--file-ref` (repeatable),
    e.g. `--file-ref src/components/UserCard.tsx --file-ref "UserCard.props"`.
    Never include whole conversations, code blocks, stack-trace dumps, credentials,
    tokens, or other secrets. (The CLI rejects code fences and obvious secrets.)
@@ -57,7 +64,6 @@ exact CLI calls; the CLI never parses fuzzy language.
        │ invogen · main                                          │
        │ UserCard takes 9 loose props. Collapse them into one    │
        │ config object before adding the compact variant.        │
-       │ #12                                                     │
        │ [ Done ] [ Snooze 15m ] [ Snooze 1h ] [ Tomorrow 9:00 ] │
        └─────────────────────────────────────────────────────────┘
        ```
@@ -90,7 +96,7 @@ exact CLI calls; the CLI never parses fuzzy language.
 
 ```
 remind now --json [--local YYYY-MM-DDTHH:MM]
-remind add "<title>" [--at TIME] [--context "<2-5 sentences>"] [--file-ref PATH]...
+remind add "<title>" [--at TIME] [--context "<what the task is about; optional>"] [--file-ref PATH]...
            [--project NAME] [--branch NAME] [--commit SHA] [--repo-path DIR] [--no-git] --json
 remind list [--status open|done|cancelled|all] [--project NAME] [--repo]
             [--today] [--overdue] [--upcoming] [--from TIME] [--to TIME] [--limit N] --json
