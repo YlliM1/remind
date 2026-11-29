@@ -79,7 +79,13 @@ test('fetchLatestVersion reads plugin/.version from the latest commit of a git r
 });
 
 test('SessionStart hook prints the update hint inside an installed plugin; opt-out works', () => {
-  const home = tmpDir();
+  // Home behind a symlink (like /var → /private/var on macOS): detection must use real paths.
+  let home = tmpDir();
+  if (process.platform !== 'win32') {
+    const link = path.join(tmpDir(), 'home-link');
+    fs.symlinkSync(home, link);
+    home = link;
+  }
   const remote = fakeRemote('new-version');
   // Install layout: ~/.claude/plugins/cache/remind/remind/<v>/ (an older plugin) and the
   // marketplace clone ~/.claude/plugins/marketplaces/remind pointing at the remote.

@@ -26,8 +26,14 @@ function home(): string { return os.homedir(); }
 function claudeHome(): string { return process.env.CLAUDE_CONFIG_DIR || path.join(home(), '.claude'); }
 function codexHome(): string { return process.env.CODEX_HOME || path.join(home(), '.codex'); }
 
+function real(p: string): string {
+  try { return fs.realpathSync.native(p); } catch { return path.resolve(p); }
+}
+
 function inside(child: string, parent: string): boolean {
-  const rel = path.relative(parent, child);
+  // Compare real paths: on macOS /var is a symlink to /private/var, and Node reports
+  // the running file by its real path.
+  const rel = path.relative(real(parent), real(child));
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 

@@ -8,8 +8,18 @@ const DAY_MS = 24 * 3600_000;
 function home() { return os.homedir(); }
 function claudeHome() { return process.env.CLAUDE_CONFIG_DIR || path.join(home(), '.claude'); }
 function codexHome() { return process.env.CODEX_HOME || path.join(home(), '.codex'); }
+function real(p) {
+    try {
+        return fs.realpathSync.native(p);
+    }
+    catch {
+        return path.resolve(p);
+    }
+}
 function inside(child, parent) {
-    const rel = path.relative(parent, child);
+    // Compare real paths: on macOS /var is a symlink to /private/var, and Node reports
+    // the running file by its real path.
+    const rel = path.relative(real(parent), real(child));
     return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 /** Which assistant installed the plugin we are running from (null outside a plugin). */
