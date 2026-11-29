@@ -35,7 +35,7 @@ test('git context is auto-detected from cwd; flags override', () => {
   assert.equal(a.json.task.project_name, 'demo-app');
   assert.equal(a.json.task.git_branch, 'feature/x');
   assert.match(a.json.task.git_commit, /^[0-9a-f]{7,}$/);
-  assert.equal(a.json.task.repo_path, repo);
+  assert.equal(a.json.task.repo_path, fs.realpathSync.native(repo));
   const b = runCli(['add', 'Override', '--project', 'other', '--branch', 'main', '--json'], e, repo);
   assert.equal(b.json.task.project_name, 'other');
   assert.equal(b.json.task.git_branch, 'main');
@@ -179,7 +179,7 @@ test('notify-send body escapes markup', { skip: NEEDS_BASH }, () => {
 });
 
 test('add shows a notification preview by default; show --preview reproduces it', () => {
-  const { env: e } = env();
+  const { env: e } = env({ REMIND_PLATFORM: 'linux' }); // Linux shows buttons
   const a = runCli(['add', 'Fix login redirect', '--at', '+2h', '--context', 'Users land on /home after login.', '--no-git', '--json'], e).json;
   assert.equal(a.preview.will_notify, true);
   assert.deepEqual(a.preview.buttons, ['Done', 'Snooze 15m', 'Snooze 1h', 'Tomorrow 9:00']);
@@ -194,7 +194,7 @@ test('add shows a notification preview by default; show --preview reproduces it'
 });
 
 test('config snooze: custom presets change buttons, validate, and reset', () => {
-  const { env: e } = env();
+  const { env: e } = env({ REMIND_PLATFORM: 'linux' }); // Linux shows buttons
   assert.deepEqual(runCli(['config', '--json'], e).json.snooze, ['15m', '1h', 'tomorrow']);
   const c = runCli(['config', 'snooze', '10m,+3h', '2d', '--json'], e).json;
   assert.deepEqual(c.snooze, ['10m', '3h', '2d']);

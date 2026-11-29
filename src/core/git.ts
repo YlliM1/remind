@@ -17,8 +17,9 @@ function git(cwd: string, args: string[]): string | null {
 
 /** Best-effort detection; never throws. Not a repo → all nulls. */
 export function detectGit(cwd: string): GitContext {
-  const root = git(cwd, ['rev-parse', '--show-toplevel']);
-  if (!root) return { repo_path: null, project_name: null, git_branch: null, git_commit: null };
+  const top = git(cwd, ["rev-parse", "--show-toplevel"]);
+  if (!top) return { repo_path: null, project_name: null, git_branch: null, git_commit: null };
+  const root = path.resolve(top); // Windows: git prints C:/x/y; store the native C:\x\y
   let branch = git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
   const commit = git(root, ['rev-parse', '--short', 'HEAD']);
   if (!branch && commit) branch = `(detached ${commit})`;
@@ -27,5 +28,6 @@ export function detectGit(cwd: string): GitContext {
 
 /** Git root for --repo filtering, falling back to the cwd itself. */
 export function currentRepoRoot(cwd: string): string | null {
-  return git(cwd, ['rev-parse', '--show-toplevel']);
+  const top = git(cwd, ["rev-parse", "--show-toplevel"]);
+  return top ? path.resolve(top) : null;
 }
