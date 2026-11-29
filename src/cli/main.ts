@@ -398,6 +398,8 @@ function version(): string {
 }
 
 export async function main(argv: string[]): Promise<number> {
+  // Everything remind creates (database, WAL files, scratch files) is private to the user.
+  if (process.platform !== 'win32') process.umask(0o077);
   const json = argv.includes('--json');
   const cmdIndex = argv.findIndex((a) => !a.startsWith('-'));
   const cmd = cmdIndex >= 0 ? argv[cmdIndex]! : undefined;

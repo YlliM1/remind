@@ -13,6 +13,12 @@ export const WAITER_PATH = path.resolve(here, '../../../libexec/remind-notify-wa
 export const CLI_PATH = path.resolve(here, '../cli/main.js');
 
 const ACCEPT_TIMEOUT_MS = 15_000;
+/**
+ * How long a notification's buttons keep working. The waiting notify-send process holds the
+ * notification text in its arguments (visible to other local users in the process list), so
+ * keep this bounded.
+ */
+const WAITER_MAX_LIFETIME = '6h';
 
 export interface NotifySendOptions {
   /** Command to run instead of notify-send (tests, failure simulation). */
@@ -120,7 +126,10 @@ export class NotifySendNotifier implements Notifier {
     }
     const r = spawnSync(
       'systemd-run',
-      ['--user', '--collect', '--quiet', `--unit=${unit}`, '-p', 'RuntimeMaxSec=12h', '-p', 'MemoryMax=64M',
+      ['--user', '--collect', '--quiet', `--unit=${unit}`,
+        // A neutral description: otherwise systemd logs the full command line (the reminder text) to the journal.
+        `--description=remind notification #${n.taskIds.join(' #')}`,
+        '-p', `RuntimeMaxSec=${WAITER_MAX_LIFETIME}`, '-p', 'MemoryMax=64M',
         ...setenv, 'bash', WAITER_PATH, outbase, n.taskIds.join(","), process.env.REMIND_NODE_BIN || process.execPath, CLI_PATH, '--',
         this.cmd, ...this.baseArgs(n, true)],
       { encoding: 'utf8', timeout: 10_000 },

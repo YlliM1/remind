@@ -74,7 +74,7 @@ export async function runDoctor(db: DB, now: Date, opts: { notify: boolean }): P
   else add('PATH', 'ok', resolved);
 
   if (fs.existsSync(binPath())) {
-    const m = /"([^"]+node(?:\.exe)?)"/i.exec(fs.readFileSync(binPath(), 'utf8'));
+    const m = /["']([^"']+node(?:\.exe)?)["']/i.exec(fs.readFileSync(binPath(), 'utf8'));
     if (m && !fs.existsSync(m[1]!)) add('node path', 'fail', `the remind command points at a missing node (${m[1]}) — run: remind setup`);
   }
   if (!fs.existsSync(path.join(libDir(), 'dist', 'src', 'cli', 'main.js'))) {

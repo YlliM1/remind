@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   currentOS, dataDir, launchAgentPath, LAUNCHD_LABEL, SERVICE_UNIT, systemdUserDir, TIMER_UNIT, WINDOWS_TASK,
 } from './paths.js';
+import { systemdEnvValue, systemdExecArg, vbsEscape, xmlEscape } from './quote.js';
 
 /** Runs `remind tick` every minute while the user is logged in. One implementation per OS. */
 export interface Scheduler {
@@ -39,8 +40,8 @@ After=graphical-session.target
 
 [Service]
 Type=oneshot
-ExecStart="${node}" --disable-warning=ExperimentalWarning "${cli}" tick --quiet
-Environment="REMIND_NODE_BIN=${node}"
+ExecStart=${systemdExecArg(node)} --disable-warning=ExperimentalWarning ${systemdExecArg(cli)} tick --quiet
+Environment="REMIND_NODE_BIN=${systemdEnvValue(node)}"
 # The session bus is found from %t/bus in code if the environment lacks it.
 Nice=10
 IOSchedulingClass=idle
@@ -100,7 +101,7 @@ export const systemdScheduler: Scheduler = {
 
 // ---------------------------------------------------------------- macOS: launchd agent
 
-const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const xml = xmlEscape;
 const guiDomain = () => `gui/${process.getuid ? process.getuid() : 501}`;
 
 export function launchdPlist({ node, cli }: TickCommand, log: string): string {
@@ -136,7 +137,7 @@ export const launchdScheduler: Scheduler = {
   install(cmd) {
     const plist = launchAgentPath();
     const log = path.join(dataDir(), "tick.log");
-    fs.mkdirSync(dataDir(), { recursive: true });
+    fs.mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
     writeAtomic(plist, launchdPlist(cmd, log));
     run('launchctl', ['bootout', `${guiDomain()}/${LAUNCHD_LABEL}`]); // ignore "not loaded"
     const r = run('launchctl', ['bootstrap', guiDomain(), plist]);
@@ -165,11 +166,11 @@ function vbsPath(): string {
 }
 
 export function windowsVbs({ node, cli }: TickCommand): string {
-  const q = (s: string) => `""${s}""`; // VBScript: "" inside a string literal is one "
+  const q = (s: string) => `""${vbsEscape(s)}""`; // VBScript: "" inside a string literal is one "
   return [
       "' Installed by remind setup — regenerated on every setup; do not edit.",
       'Set sh = CreateObject("WScript.Shell")',
-      `sh.Environment("PROCESS")("REMIND_NODE_BIN") = "${node}"`,
+      `sh.Environment("PROCESS")("REMIND_NODE_BIN") = "${vbsEscape(node)}"`,
       `sh.Run "${q(node)} --disable-warning=ExperimentalWarning ${q(cli)} tick --quiet", 0, False`,
       '',
     ].join('\r\n');

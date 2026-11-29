@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { whichCommand } from './exec.js';
 import { binDir, binPath, currentOS, dataDir, libDir } from './paths.js';
 import { schedulerForOS } from './scheduler.js';
+import { cmdEscape, shQuote } from './quote.js';
 
 /** Root of the package this code runs from (contains dist/, libexec/, adapters/, package.json). */
 export const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -61,10 +62,32 @@ export function buildId(root: string): string {
   return h.digest('hex').slice(0, 16);
 }
 
+/**
+ * True if `dir` is a program folder remind created: it has our .build-id, or (installs
+ * made before .build-id existed) a package.json named "remind" next to dist/.
+ * Setup and uninstall only ever replace or delete folders that pass this check.
+ */
+export function isOurProgramDir(dir: string): boolean {
+  if (fs.existsSync(path.join(dir, '.build-id'))) return true;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) as { name?: string };
+    return pkg.name === 'remind' && fs.existsSync(path.join(dir, 'dist'));
+  } catch {
+    return false;
+  }
+}
+
+function isEmptyDir(dir: string): boolean {
+  try { return fs.readdirSync(dir).length === 0; } catch { return false; }
+}
+
 /** Copy the program to the stable lib dir (staged, then swapped in). */
 function copyProgram(): void {
   const target = libDir();
   if (path.resolve(target) === path.resolve(PACKAGE_ROOT)) return; // already running from it
+  if (fs.existsSync(target) && !isOurProgramDir(target) && !isEmptyDir(target)) {
+    throw new Error(`refusing to replace ${target}: it exists and was not created by remind (check REMIND_LIB_DIR)`);
+  }
   const stage = `${target}.new-${process.pid}`;
   fs.rmSync(stage, { recursive: true, force: true });
   for (const rel of PAYLOAD) {
@@ -86,12 +109,20 @@ function cliIn(dir: string): string {
   return path.join(dir, 'dist', 'src', 'cli', 'main.js');
 }
 
+/** The `remind` command: a tiny launcher with every path quoted for its shell. */
+export function wrapperScript(node: string, cli: string, os = currentOS()): string {
+  if (os === 'win32') {
+    const n = cmdEscape(node), c = cmdEscape(cli);
+    return `@echo off\r\nrem ${WRAPPER_MARKER} setup\r\nset "REMIND_NODE_BIN=${n}"\r\n"${n}" --disable-warning=ExperimentalWarning "${c}" %*\r\n`;
+  }
+  return `#!/bin/sh\n# ${WRAPPER_MARKER} setup\nREMIND_NODE_BIN=${shQuote(node)}\nexport REMIND_NODE_BIN\n` +
+    `exec ${shQuote(node)} --disable-warning=ExperimentalWarning ${shQuote(cli)} "$@"\n`;
+}
+
 function writeWrapper(node: string, cli: string): void {
   fs.mkdirSync(binDir(), { recursive: true });
   const file = binPath();
-  const content = currentOS() === 'win32'
-    ? `@echo off\r\nrem ${WRAPPER_MARKER} setup\r\nset "REMIND_NODE_BIN=${node}"\r\n"${node}" --disable-warning=ExperimentalWarning "${cli}" %*\r\n`
-    : `#!/bin/sh\n# ${WRAPPER_MARKER} setup\nexport REMIND_NODE_BIN="${node}"\nexec "${node}" --disable-warning=ExperimentalWarning "${cli}" "$@"\n`;
+  const content = wrapperScript(node, cli);
   fs.writeFileSync(`${file}.tmp`, content, { mode: 0o755 });
   fs.renameSync(`${file}.tmp`, file);
 }
@@ -157,7 +188,7 @@ export function runSetup(): SetupResult {
   if (major < 22 || (major === 22 && minor < 13)) throw new Error(`Node ${process.version} is too old; remind needs Node 22.13 or newer`);
 
   const node = resolveNode();
-  fs.mkdirSync(dataDir(), { recursive: true });
+  fs.mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
   copyProgram();
   r.steps.push(`program → ${libDir()}`);
   const cli = cliIn(libDir());
@@ -195,16 +226,32 @@ export function runUninstall(opts: { purge?: boolean } = {}): SetupResult {
       r.steps.push(`removed ${binPath()}`);
     }
   } catch { /* not installed */ }
-  if (path.resolve(libDir()) !== path.resolve(PACKAGE_ROOT)) {
-    fs.rmSync(libDir(), { recursive: true, force: true });
-    r.steps.push(`removed ${libDir()}`);
+  const lib = libDir();
+  if (path.resolve(lib) !== path.resolve(PACKAGE_ROOT) && fs.existsSync(lib)) {
+    if (isOurProgramDir(lib)) {
+      fs.rmSync(lib, { recursive: true, force: true });
+      r.steps.push(`removed ${lib}`);
+    } else {
+      r.warnings.push(`left ${lib} alone: it was not created by remind`);
+    }
   }
   const dirs = skillDirs();
   removeSkill(dirs.claude, r, 'uninstall');
   removeSkill(dirs.codex, r, 'uninstall');
   if (opts.purge) {
-    fs.rmSync(dataDir(), { recursive: true, force: true });
-    r.steps.push(`deleted your reminders in ${dataDir()}`);
+    // Delete only remind's own files, never the whole folder (it may be shared via REMIND_DATA_DIR).
+    const data = dataDir();
+    for (const name of ['remind.db', 'remind.db-wal', 'remind.db-shm', 'remind.db-journal', 'tick.log', 'remind-tick.vbs', 'run']) {
+      fs.rmSync(path.join(data, name), { recursive: true, force: true });
+    }
+    for (const sub of ['app', 'bin']) {
+      const p = path.join(data, sub);
+      if (sub === 'app' && isOurProgramDir(p)) fs.rmSync(p, { recursive: true, force: true });
+      if (sub === 'bin') fs.rmSync(path.join(p, 'remind.cmd'), { force: true });
+      try { fs.rmdirSync(p); } catch { /* absent or not empty */ }
+    }
+    try { fs.rmdirSync(data); } catch { /* not empty: other files stay */ }
+    r.steps.push(`deleted your reminders in ${data}`);
   } else {
     r.steps.push(`kept your reminders in ${dataDir()} (use --purge to delete them)`);
   }
