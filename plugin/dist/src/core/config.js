@@ -1,0 +1,60 @@
+import { getMeta, setMeta } from '../storage/db.js';
+import { invalid } from './errors.js';
+import { localTimeZone, parseTimeInput, wallTimeOf, wallTimeToDate } from './time.js';
+/**
+ * Snooze presets are the snooze buttons on notifications. A preset is a relative
+ * interval ("15m", "2h", "1d", "1w") or "tomorrow" (09:00 local the next day).
+ */
+export const DEFAULT_SNOOZE_PRESETS = ['15m', '1h', 'tomorrow'];
+export const MAX_SNOOZE_PRESETS = 4;
+const KEY = 'snooze_presets';
+export function normalizePreset(raw) {
+    const s = raw.trim().toLowerCase();
+    if (s === 'tomorrow')
+        return s;
+    const m = /^\+?(\d{1,4})(m|h|d|w)$/.exec(s);
+    if (!m || Number(m[1]) <= 0) {
+        throw invalid(`invalid snooze preset "${raw}": use e.g. 10m, 30m, 1h, 3h, 1d, 1w or tomorrow`);
+    }
+    return `${Number(m[1])}${m[2]}`;
+}
+export function parsePresetList(raw) {
+    const list = raw.split(/[,\s]+/).filter(Boolean).map(normalizePreset);
+    const unique = [...new Set(list)];
+    if (unique.length === 0)
+        throw invalid('give at least one snooze preset, e.g. 15m,1h,tomorrow');
+    if (unique.length > MAX_SNOOZE_PRESETS)
+        throw invalid(`at most ${MAX_SNOOZE_PRESETS} snooze presets`);
+    return unique;
+}
+export function presetLabel(p) {
+    return p === 'tomorrow' ? 'Tomorrow 9:00' : `Snooze ${p}`;
+}
+export function resolvePreset(p, now, tz = localTimeZone()) {
+    const preset = normalizePreset(p);
+    if (preset === 'tomorrow') {
+        const w = wallTimeOf(now, tz);
+        const next = new Date(Date.UTC(w.year, w.month - 1, w.day + 1));
+        return wallTimeToDate({ year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate(), hour: 9, minute: 0, second: 0 }, tz);
+    }
+    return parseTimeInput(`+${preset}`, now, tz);
+}
+export function getSnoozePresets(db) {
+    const raw = getMeta(db, KEY);
+    if (!raw)
+        return [...DEFAULT_SNOOZE_PRESETS];
+    try {
+        return parsePresetList(raw);
+    }
+    catch {
+        return [...DEFAULT_SNOOZE_PRESETS];
+    }
+}
+export function setSnoozePresets(db, presets) {
+    if (presets === null) {
+        db.prepare('DELETE FROM meta WHERE key = ?').run(KEY);
+        return [...DEFAULT_SNOOZE_PRESETS];
+    }
+    setMeta(db, KEY, presets.join(','));
+    return presets;
+}
