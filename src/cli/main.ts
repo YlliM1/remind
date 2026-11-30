@@ -7,6 +7,8 @@ import { ExitCode, RemindError, usage, invalid, notFound, envError } from '../co
 import { detectGit, currentRepoRoot } from '../core/git.js';
 import { detectMultiplexer, detectSession, type Assistant } from '../core/session.js';
 import { planResume } from '../core/resume.js';
+import { repoSummary } from '../core/repo-summary.js';
+import { runConfigure } from './configure.js';
 import { runLaunch, shArg, terminalLaunch } from '../platform/terminal.js';
 import { herdrRunning, openInHerdr } from '../platform/herdr.js';
 import { whichCommand } from '../platform/exec.js';
@@ -48,7 +50,8 @@ Commands:
   resume <task> [--print] [--with claude|codex]
                         reopen the assistant conversation the reminder came from, in a
                         new terminal, with a briefing of what changed (--print: briefing only)
-  config [snooze <list>|snooze default|display <seconds>|update-check on|off|resume-with claude|codex|auto|resume-mode continue|fork|resume-in auto|herdr|terminal]
+  configure             a few step-by-step questions for the main settings
+  config [snooze <list>|snooze default|display <seconds>|session-summary on|off|update-check on|off|resume-with claude|codex|auto|resume-mode continue|fork|resume-in auto|herdr|terminal]
                         show settings; set the snooze buttons, e.g. config snooze 10m,1h,3h,tomorrow
   due [--within +2h]    open tasks due now (or within a window)
   now [--local YYYY-MM-DDTHH:MM]
@@ -425,7 +428,12 @@ const commands: Record<string, Handler> = {
   config(args, ctx) {
     const { positionals } = parse(args, {});
     const [key, value] = positionals;
-    if (key && !["snooze", "display", "update-check", "resume-with", "resume-mode", "resume-in"].includes(key)) throw usage(`unknown setting "${key}" (available: snooze, display, update-check, resume-with, resume-mode, resume-in)`);
+    if (key && !["snooze", "display", "session-summary", "update-check", "resume-with", "resume-mode", "resume-in"].includes(key)) throw usage(`unknown setting "${key}" (available: snooze, display, session-summary, update-check, resume-with, resume-mode, resume-in)`);
+    if (key === "session-summary" && value !== undefined) {
+      if (value !== "on" && value !== "off") throw usage("session-summary must be on or off");
+      setMeta(ctx.db(), "session_summary", value);
+    }
+    const sessionSummary = getMeta(ctx.db(), "session_summary") === "off" ? "off" : "on";
     if (key === "display" && value !== undefined) {
       setDisplaySeconds(ctx.db(), value === "default" ? null : parseDisplaySeconds(value));
     }
@@ -455,9 +463,10 @@ const commands: Record<string, Handler> = {
     }
     const updateCheck = getMeta(ctx.db(), "update_check") === "off" ? "off" : "on";
     const buttons = presets.map(presetLabel);
-    emit(ctx, { ok: true, snooze: presets, buttons, display_seconds: display, update_check: updateCheck, resume_with: resumeWith, resume_mode: resumeMode, resume_in: resumeIn }, () =>
+    emit(ctx, { ok: true, snooze: presets, buttons, display_seconds: display, session_summary: sessionSummary, update_check: updateCheck, resume_with: resumeWith, resume_mode: resumeMode, resume_in: resumeIn }, () =>
       `snooze        ${presets.join(",")}   (buttons: Done, ${buttons.join(", ")})\n` +
       `display       ${display}s   (how long a reminder stays on screen; missed ones stay until dismissed)\n` +
+      `session-summary ${sessionSummary}   (new sessions in a repo mention its open reminders)\n` +
       `update-check  ${updateCheck}   (plugin: hint at session start when a newer version exists)\n` +
       `resume-with   ${resumeWith}   (assistant for reminders not created in a conversation)` + "\n" +
       `resume-mode   ${resumeMode}   (continue: same conversation; fork: a copy, original untouched)` + "\n" +
@@ -488,6 +497,48 @@ const commands: Record<string, Handler> = {
     const { values: v } = parse(args, { purge: { type: "boolean" } });
     const r = runUninstall({ purge: !!v.purge });
     emit(ctx, { ok: true, ...r }, () => r.steps.map((s) => `✓ ${s}`).join("\n"));
+    return ExitCode.OK;
+  },
+
+  async configure(args, ctx) {
+    parse(args, {});
+    if (ctx.json) throw usage("configure is interactive; use remind config --json for scripts");
+    const answers = process.stdin.isTTY ? undefined : fs.readFileSync(0, "utf8").split(/\r?\n/);
+    await runConfigure(ctx.db(), process.stdout, answers);
+    return ExitCode.OK;
+  },
+
+  /** Plugin SessionStart hook: refresh the install, update hint, this repo's open reminders. Never fails. */
+  hook(args, ctx) {
+    const { values: v, positionals } = parse(args, { cwd: { type: "string" } });
+    if (positionals[0] !== "session-start") throw usage("usage: remind hook session-start [--cwd DIR]");
+    const lines: string[] = [];
+    try {
+      const r = runSetup({ ifInstalled: true });
+      if (r.changed && r.steps[0]) lines.push(r.steps[0]);
+    } catch { /* never block a session */ }
+    try {
+      // Claude Code / Codex pass the session's folder as JSON on stdin.
+      let cwd = v.cwd ?? process.cwd();
+      if (!v.cwd && !process.stdin.isTTY) {
+        try {
+          const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}") as { cwd?: unknown };
+          if (typeof input.cwd === "string" && input.cwd) cwd = input.cwd;
+        } catch { /* no or non-JSON input */ }
+      }
+      // Read settings without creating a database for someone who never set remind up.
+      const hasDb = fs.existsSync(dbPath());
+      const setting = (k: string) => (hasDb ? getMeta(ctx.db(), k) : null);
+      if (setting("update_check") !== "off") {
+        const hint = updateHint();
+        if (hint) lines.push(hint);
+      }
+      if (hasDb && setting("session_summary") !== "off") {
+        const summary = repoSummary(ctx.db(), cwd, ctx.now, ctx.tz);
+        if (summary) lines.push(summary);
+      }
+    } catch { /* never block a session */ }
+    if (lines.length) emit(ctx, { ok: true, lines }, () => lines.join("\n"));
     return ExitCode.OK;
   },
 

@@ -196,3 +196,17 @@ test('Codex: one remind skill — from the plugin when it is installed, standalo
   // Claude Code is unaffected by the Codex plugin.
   assert.ok(fs.existsSync(path.join(home, '.claude', 'skills', 'remind', 'SKILL.md')));
 });
+
+test('setup never replaces a newer installed program with an older one', () => {
+  const { home, env } = asUser('linux');
+  const lib = path.join(home, '.local', 'lib', 'remind');
+  const run = () => spawnSync(process.execPath, [CLI, 'setup', '--json'], { env, encoding: 'utf8' });
+  assert.equal(run().status, 0);
+  fs.writeFileSync(path.join(lib, '.release'), '999\n');
+  fs.writeFileSync(path.join(lib, '.build-id'), 'newer\n');
+  const r = run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(JSON.parse(r.stdout).steps.some((s: string) => s.includes('kept the newer installed version')));
+  assert.equal(fs.readFileSync(path.join(lib, '.build-id'), 'utf8').trim(), 'newer', 'not downgraded');
+  assert.ok(fs.existsSync(path.join(home, '.local', 'bin', 'remind')), 'the rest of setup still ran');
+});

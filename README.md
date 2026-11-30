@@ -16,8 +16,9 @@ Needs Node.js 22.13+ and git.
 /remind:setup
 ```
 
-`/remind:setup` installs the every-minute timer and the `remind` command, then sends a
-test notification. To update, refresh the marketplace first (otherwise Claude Code keeps
+`/remind:setup` walks you through it step by step: it installs the every-minute timer and
+the `remind` command, sends a test notification, then asks a few quick choices (snooze
+buttons, how long reminders stay on screen, …). To update, refresh the marketplace first (otherwise Claude Code keeps
 saying "On latest version"), then update the plugin, in a terminal:
 
 ```bash
@@ -47,7 +48,7 @@ cd ~/Projects/remind
 ```powershell
 git clone https://github.com/YlliM1/remind.git $HOME\Projects\remind
 cd $HOME\Projects\remind
-npm ci; npm run build; node dist/src/cli/main.js setup
+npm ci; npm run build; node dist/src/cli/main.js setup; node dist/src/cli/main.js configure
 ```
 
 Then open a new terminal and check it works (sends a test notification):
@@ -55,6 +56,9 @@ Then open a new terminal and check it works (sends a test notification):
 ```bash
 remind doctor
 ```
+
+`install.sh` asks the same quick choices at the end; change them any time with
+`remind configure`.
 
 To update: `git pull`, then run the setup again. To remove: `remind uninstall`
 (add `--purge` to also delete your reminders).
@@ -90,6 +94,8 @@ In Claude Code, just ask. In Codex, start with `$remind`.
 - "snooze that 1h" / "mark the login bug done" / "push it to Monday"
 
 After saving a reminder, the assistant shows a preview of the notification you'll get.
+When you start a new session in a repo, the assistant mentions that repo's open reminders
+(overdue first) and offers to resume one (`remind config session-summary off` to stop it).
 
 Or from the terminal:
 

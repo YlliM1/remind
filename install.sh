@@ -11,4 +11,10 @@ if [[ ! -d node_modules ]] || [[ package-lock.json -nt node_modules ]]; then
 fi
 npm run --silent build
 node dist/src/cli/main.js setup
+# Step-by-step choices (snooze buttons, display time, …) when run in a terminal.
+if [[ -t 0 && -t 1 && -z ${REMIND_INSTALL_NO_CONFIGURE:-} ]]; then
+  echo
+  node dist/src/cli/main.js configure
+fi
+echo
 "$HOME/.local/bin/remind" doctor ${REMIND_INSTALL_NO_NOTIFY:+--no-notify} || true

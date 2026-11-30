@@ -1,5 +1,5 @@
 {
-  "description": "After a plugin update, refresh remind's installed program — only if /remind:setup was run before. Silent when nothing changed.",
+  "description": "remind at session start: mention this repo's open reminders, hint when a newer plugin exists, and refresh the installed program after a plugin update (only if setup was run). Silent when there is nothing to say.",
   "hooks": {
     "SessionStart": [
       {
@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/src/cli/main.js\" setup --if-installed",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/src/cli/main.js\" hook session-start",
             "timeout": 30
           }
         ]

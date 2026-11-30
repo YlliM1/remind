@@ -272,8 +272,15 @@ export function runSetup(opts: SetupOptions = {}): SetupResult {
 
   const node = resolveNode();
   fs.mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
-  copyProgram();
-  r.steps.push(`program → ${libDir()}`);
+  // Never replace a newer installed program with an older one (e.g. /remind:setup from a plugin
+  // that hasn't been updated yet, while the program was installed from a newer version).
+  const lib = libDir();
+  if (fs.existsSync(lib) && isOurProgramDir(lib) && releaseOf(lib) > releaseOf(PACKAGE_ROOT)) {
+    r.steps.push(`program → kept the newer installed version in ${lib} (release ${releaseOf(lib)})`);
+  } else {
+    copyProgram();
+    r.steps.push(`program → ${lib}`);
+  }
   const cli = cliIn(libDir());
 
   writeWrapper(node, cli);
