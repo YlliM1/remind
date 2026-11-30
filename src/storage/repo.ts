@@ -23,6 +23,8 @@ export interface TaskRow {
   snoozed_until: string | null;
   assistant: "claude" | "codex" | null;
   session_id: string | null;
+  multiplexer: string | null;
+  multiplexer_ref: string | null;
   created_at: string;
   updated_at: string;
   completed_at: string | null;
@@ -39,6 +41,8 @@ export interface NewTask {
   due_at: string | null;
   assistant?: "claude" | "codex" | null;
   session_id?: string | null;
+  multiplexer?: string | null;
+  multiplexer_ref?: string | null;
 }
 
 export const EFFECTIVE = 'coalesce(snoozed_until, due_at)';
@@ -47,8 +51,9 @@ export function insertTask(db: DB, t: NewTask, nowIso: string): TaskRow {
   return db
     .prepare(
       `INSERT INTO tasks (title, context_summary, project_name, repo_path, git_branch, git_commit,
-                          file_refs, due_at, status, notify_state, assistant, session_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?) RETURNING *`,
+                          file_refs, due_at, status, notify_state, assistant, session_id, multiplexer, multiplexer_ref,
+                          created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
     )
     .get(
       t.title,
@@ -62,6 +67,8 @@ export function insertTask(db: DB, t: NewTask, nowIso: string): TaskRow {
       t.due_at ? "pending" : "none",
       t.assistant ?? null,
       t.session_id ?? null,
+      t.multiplexer ?? null,
+      t.multiplexer_ref ?? null,
       nowIso,
       nowIso,
     ) as unknown as TaskRow;

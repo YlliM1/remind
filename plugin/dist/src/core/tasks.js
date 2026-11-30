@@ -41,6 +41,8 @@ export function toView(t, now, tz = localTimeZone()) {
         last_notified_at: t.last_notified_at,
         assistant: t.assistant ?? null,
         session_id: t.session_id ?? null,
+        multiplexer: t.multiplexer ?? null,
+        multiplexer_ref: t.multiplexer_ref ?? null,
         created_at: t.created_at,
         updated_at: t.updated_at,
         completed_at: t.completed_at,
@@ -58,6 +60,8 @@ export function addTask(db, input, now) {
         due_at: input.due ? input.due.toISOString() : null,
         assistant: input.sessionId ? (input.assistant ?? null) : null,
         session_id: input.assistant ? (input.sessionId ?? null) : null,
+        multiplexer: input.multiplexer ?? null,
+        multiplexer_ref: input.multiplexer ? (input.multiplexerRef ?? null) : null,
     }, now.toISOString());
 }
 export function requireTask(db, id) {

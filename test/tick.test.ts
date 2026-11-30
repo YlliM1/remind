@@ -243,7 +243,8 @@ test('preview is identical to the notification actually sent on time', async () 
   const id = add(db, 'previewed', T0);
   const expected = previewNotification(requireTask(db, id), TZ);
   await run();
-  assert.deepEqual(notifier.sent[0], expected);
+  const { expireMs: _shownFor, ...sent } = notifier.sent[0]!; // display time isn't part of what it looks like
+  assert.deepEqual(sent, expected);
   assert.equal(previewNotification(requireTask(db, add(db, 'undated', null)), TZ), null);
 });
 
@@ -257,4 +258,16 @@ test('long context is cut at a sentence or word boundary, never mid-word', () =>
   // a single huge word is hard-cut
   assert.equal(truncate('x'.repeat(300), 250), 'x'.repeat(249) + '…');
   assert.equal(truncate('fits', 250), 'fits');
+});
+
+test('notifications stay on screen for the display time; missed ones until dismissed', async () => {
+  const { db, notifier, run } = setup();
+  add(db, 'on time', T0);
+  add(db, 'missed', min(-30));
+  await run();
+  const onTime = notifier.sent.find((n) => n.summary === 'on time')!;
+  const missed = notifier.sent.find((n) => n.summary === 'missed')!;
+  assert.equal(onTime.expireMs, 20_000, 'default 20 s');
+  assert.equal(missed.urgency, 'critical');
+  assert.equal(missed.expireMs, undefined, 'critical: no timeout');
 });

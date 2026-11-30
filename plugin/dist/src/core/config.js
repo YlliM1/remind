@@ -58,3 +58,33 @@ export function setSnoozePresets(db, presets) {
     setMeta(db, KEY, presets.join(','));
     return presets;
 }
+/**
+ * How long a (non-critical) notification stays on screen. Missed reminders are critical and
+ * stay until dismissed. Notification servers may cap it (Omarchy: 30 s).
+ */
+export const DEFAULT_DISPLAY_SECONDS = 20;
+const DISPLAY_KEY = 'display_seconds';
+export function parseDisplaySeconds(raw) {
+    const m = /^(\d{1,3})\s*s?$/i.exec(raw.trim());
+    const n = m ? Number(m[1]) : NaN;
+    if (!Number.isInteger(n) || n < 3 || n > 120)
+        throw invalid(`invalid display time "${raw}": use seconds between 3 and 120, e.g. 10s`);
+    return n;
+}
+export function getDisplaySeconds(db) {
+    const raw = getMeta(db, DISPLAY_KEY);
+    try {
+        return raw ? parseDisplaySeconds(raw) : DEFAULT_DISPLAY_SECONDS;
+    }
+    catch {
+        return DEFAULT_DISPLAY_SECONDS;
+    }
+}
+export function setDisplaySeconds(db, seconds) {
+    if (seconds === null) {
+        db.prepare('DELETE FROM meta WHERE key = ?').run(DISPLAY_KEY);
+        return DEFAULT_DISPLAY_SECONDS;
+    }
+    setMeta(db, DISPLAY_KEY, String(seconds));
+    return seconds;
+}

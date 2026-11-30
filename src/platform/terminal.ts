@@ -22,7 +22,7 @@ export interface Launch {
 }
 
 /** POSIX sh argument: single-quoted; newlines are fine inside quotes, NUL never is. */
-function shArg(s: string): string {
+export function shArg(s: string): string {
   if (s.includes("\0")) throw new Error("argument contains a NUL character");
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }

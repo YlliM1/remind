@@ -15,6 +15,8 @@ export interface Notification {
   actions: NotificationAction[];
   /** Housekeeping message: short-lived and kept out of the notification history. */
   transient?: boolean;
+  /** How long to show it (ms). Ignored for critical notifications, which stay until dismissed. */
+  expireMs?: number;
 }
 
 export type SendResult = { ok: true; id: string } | { ok: false; error: string };

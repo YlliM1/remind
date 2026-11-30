@@ -49,7 +49,8 @@ export class WindowsNotifier implements Notifier {
           REMIND_T1: n.summary,
           REMIND_T2: t2,
           REMIND_T3: t3,
-          REMIND_URGENT: n.urgency === 'critical' ? '1' : '0',
+          // Windows toasts are either short (~7 s) or long (~25 s).
+          REMIND_URGENT: n.urgency === 'critical' || (n.expireMs ?? 0) > 7000 ? '1' : '0',
         },
       },
     );

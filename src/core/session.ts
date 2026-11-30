@@ -25,3 +25,18 @@ export function detectSession(env: NodeJS.ProcessEnv = process.env): SessionRef 
 export function isValidSessionId(id: string): boolean {
   return ID_RE.test(id);
 }
+
+/**
+ * The terminal multiplexer the command runs in, if any. herdr gives every pane
+ * HERDR_WORKSPACE_ID, so Resume can open a new tab in that same workspace.
+ */
+export interface MultiplexerRef {
+  multiplexer: 'herdr';
+  ref: string; // herdr workspace id
+}
+
+export function detectMultiplexer(env: NodeJS.ProcessEnv = process.env): MultiplexerRef | null {
+  const ws = env.HERDR_WORKSPACE_ID?.trim();
+  if (ws && /^[A-Za-z0-9:._-]{1,64}$/.test(ws)) return { multiplexer: 'herdr', ref: ws };
+  return null;
+}

@@ -5,9 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ExitCode, RemindError, usage, invalid, notFound, envError } from '../core/errors.js';
 import { detectGit, currentRepoRoot } from '../core/git.js';
-import { detectSession, type Assistant } from '../core/session.js';
+import { detectMultiplexer, detectSession, type Assistant } from '../core/session.js';
 import { planResume } from '../core/resume.js';
-import { runLaunch, terminalLaunch } from '../platform/terminal.js';
+import { runLaunch, shArg, terminalLaunch } from '../platform/terminal.js';
+import { herdrRunning, openInHerdr } from '../platform/herdr.js';
 import { whichCommand } from '../platform/exec.js';
 import {
   addTask, cancelTask, completeTask, queryTasks, removeTask, reopenTask, requireTask,
@@ -26,7 +27,10 @@ import { updateHint } from '../platform/update-check.js';
 import { tick } from '../scheduler/tick.js';
 import { checkLine, dim, renderPreview, taskDetail, taskLine, where, whenText } from './format.js';
 import { previewNotification } from '../scheduler/messages.js';
-import { getSnoozePresets, parsePresetList, presetLabel, resolvePreset, setSnoozePresets } from '../core/config.js';
+import {
+  getDisplaySeconds, getSnoozePresets, parseDisplaySeconds, parsePresetList, presetLabel, resolvePreset,
+  setDisplaySeconds, setSnoozePresets,
+} from '../core/config.js';
 
 const HELP = `remind — local, context-aware reminders for developers
 
@@ -44,7 +48,7 @@ Commands:
   resume <task> [--print] [--with claude|codex]
                         reopen the assistant conversation the reminder came from, in a
                         new terminal, with a briefing of what changed (--print: briefing only)
-  config [snooze <list>|snooze default|update-check on|off|resume-with claude|codex|auto|resume-mode continue|fork]
+  config [snooze <list>|snooze default|display <seconds>|update-check on|off|resume-with claude|codex|auto|resume-mode continue|fork|resume-in auto|herdr|terminal]
                         show settings; set the snooze buttons, e.g. config snooze 10m,1h,3h,tomorrow
   due [--within +2h]    open tasks due now (or within a window)
   now [--local YYYY-MM-DDTHH:MM]
@@ -203,6 +207,7 @@ const commands: Record<string, Handler> = {
     const g = v['no-git'] ? { repo_path: null, project_name: null, git_branch: null, git_commit: null } : detectGit(cwd);
     // Remember the assistant conversation this came from, so Resume can reopen it.
     const session = v['no-session'] ? null : detectSession();
+    const mux = v['no-session'] ? null : detectMultiplexer();
     const row = addTask(ctx.db(), {
       title,
       context: v.context ?? null,
@@ -213,6 +218,7 @@ const commands: Record<string, Handler> = {
       branch: v.branch ?? g.git_branch,
       commit: v.commit ?? g.git_commit,
       ...(session ? { assistant: session.assistant, sessionId: session.session_id } : {}),
+      ...(mux ? { multiplexer: mux.multiplexer, multiplexerRef: mux.ref } : {}),
     }, ctx.now);
     const t = toView(row, ctx.now, ctx.tz);
     const preview = previewJson(row, ctx.tz, getSnoozePresets(ctx.db()));
@@ -341,14 +347,37 @@ const commands: Record<string, Handler> = {
       emit(ctx, { ok: true, task: toView(task, ctx.now, ctx.tz), ...summary, briefing: plan.prompt }, () => plan.prompt);
       return ExitCode.OK;
     }
+    const name = plan.assistant === "claude" ? "Claude Code" : "Codex";
+    const how = plan.resumed ? "continuing the conversation this reminder came from" : "new conversation with a briefing";
+    // herdr: open a tab in the workspace the conversation ran in (resume-in auto|herdr|terminal).
+    const resumeIn = getMeta(ctx.db(), "resume_in") ?? "auto";
+    let herdrNote: string | null = null;
+    if (resumeIn !== "terminal" && (resumeIn === "herdr" || task.multiplexer === "herdr") && herdrRunning()) {
+      const command = [...plan.argv.slice(0, -1).map(shArg), '"$REMIND_BRIEFING"'].join(" ");
+      const h = openInHerdr({
+        workspace: task.multiplexer === "herdr" ? task.multiplexer_ref : null,
+        cwd: plan.cwd,
+        label: `remind: ${task.title.length > 30 ? task.title.slice(0, 29) + "…" : task.title}`,
+        briefing: plan.prompt,
+        command,
+      });
+      if (h.ok) {
+        // No herdr window open: open the terminal attached to herdr so the new tab is visible.
+        if (!h.attached) { const l = terminalLaunch(plan.cwd, ["herdr"]); if (l) runLaunch(l); }
+        emit(ctx, { ok: true, task: toView(task, ctx.now, ctx.tz), ...summary, opened_in: "herdr", herdr_pane: h.pane }, () =>
+          `Opening ${name} in a new herdr ${h.where} (${plan.cwd}) — ${how}`);
+        return ExitCode.OK;
+      }
+      herdrNote = h.error; // fall back to a normal terminal window
+    }
     const launch = terminalLaunch(plan.cwd, plan.argv);
     if (!launch) throw envError(`no terminal found to open; run it yourself in ${plan.cwd}: ${plan.argv[0]}${plan.resumed ? " --resume …" : ""}`);
     const r = runLaunch(launch);
     if (!r.ok) throw envError(`could not open a terminal: ${r.error}`);
-    const name = plan.assistant === "claude" ? "Claude Code" : "Codex";
-    emit(ctx, { ok: true, task: toView(task, ctx.now, ctx.tz), ...summary }, () =>
-      `Opening ${name} in a new terminal (${plan.cwd}) — ${plan.resumed ? "continuing the conversation this reminder came from" : "new conversation with a briefing"}` +
-      (plan.note && !plan.resumed ? `\n(${plan.note})` : ""));
+    emit(ctx, { ok: true, task: toView(task, ctx.now, ctx.tz), ...summary, opened_in: "terminal", herdr_error: herdrNote }, () =>
+      `Opening ${name} in a new terminal (${plan.cwd}) — ${how}` +
+      (plan.note && !plan.resumed ? `\n(${plan.note})` : "") +
+      (herdrNote ? `\n(herdr: ${herdrNote})` : ""));
     return ExitCode.OK;
   },
 
@@ -396,7 +425,16 @@ const commands: Record<string, Handler> = {
   config(args, ctx) {
     const { positionals } = parse(args, {});
     const [key, value] = positionals;
-    if (key && !["snooze", "update-check", "resume-with", "resume-mode"].includes(key)) throw usage(`unknown setting "${key}" (available: snooze, update-check, resume-with, resume-mode)`);
+    if (key && !["snooze", "display", "update-check", "resume-with", "resume-mode", "resume-in"].includes(key)) throw usage(`unknown setting "${key}" (available: snooze, display, update-check, resume-with, resume-mode, resume-in)`);
+    if (key === "display" && value !== undefined) {
+      setDisplaySeconds(ctx.db(), value === "default" ? null : parseDisplaySeconds(value));
+    }
+    const display = getDisplaySeconds(ctx.db());
+    if (key === "resume-in" && value !== undefined) {
+      if (!["auto", "herdr", "terminal"].includes(value)) throw usage("resume-in must be auto, herdr or terminal");
+      setMeta(ctx.db(), "resume_in", value);
+    }
+    const resumeIn = getMeta(ctx.db(), "resume_in") ?? "auto";
     if (key === "resume-mode" && value !== undefined) {
       if (value !== "continue" && value !== "fork") throw usage("resume-mode must be continue or fork");
       setMeta(ctx.db(), "resume_mode", value);
@@ -417,11 +455,13 @@ const commands: Record<string, Handler> = {
     }
     const updateCheck = getMeta(ctx.db(), "update_check") === "off" ? "off" : "on";
     const buttons = presets.map(presetLabel);
-    emit(ctx, { ok: true, snooze: presets, buttons, update_check: updateCheck, resume_with: resumeWith, resume_mode: resumeMode }, () =>
+    emit(ctx, { ok: true, snooze: presets, buttons, display_seconds: display, update_check: updateCheck, resume_with: resumeWith, resume_mode: resumeMode, resume_in: resumeIn }, () =>
       `snooze        ${presets.join(",")}   (buttons: Done, ${buttons.join(", ")})\n` +
+      `display       ${display}s   (how long a reminder stays on screen; missed ones stay until dismissed)\n` +
       `update-check  ${updateCheck}   (plugin: hint at session start when a newer version exists)\n` +
       `resume-with   ${resumeWith}   (assistant for reminders not created in a conversation)` + "\n" +
-      `resume-mode   ${resumeMode}   (continue: same conversation; fork: a copy, original untouched)`);
+      `resume-mode   ${resumeMode}   (continue: same conversation; fork: a copy, original untouched)` + "\n" +
+      `resume-in     ${resumeIn}   (auto: herdr tab if the reminder was made in herdr, else a terminal window)`);
     return ExitCode.OK;
   },
 

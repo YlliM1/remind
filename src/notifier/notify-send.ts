@@ -89,6 +89,7 @@ export class NotifySendNotifier implements Notifier {
   private baseArgs(n: Notification, withActions: boolean): string[] {
     const args = ['-a', this.appName, '-u', n.urgency, '-p'];
     if (n.transient) args.push('-t', '5000', '-h', 'int:transient:1');
+    else if (n.expireMs && n.urgency !== 'critical') args.push('-t', String(n.expireMs));
     if (withActions) for (const a of n.actions) args.push('-A', `${a.id}=${a.label}`);
     args.push(escapeMarkup(n.summary), escapeMarkup(n.body));
     return args;

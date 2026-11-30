@@ -294,3 +294,16 @@ test('preview of a closed task says it will not notify', () => {
   runCli(['done', String(id)], e);
   assert.equal(runCli(['show', String(id), '--preview'], e).stdout.trim(), '(this task is done — no notification will be sent)');
 });
+
+test('display setting: notify-send gets -t in ms; validated; resettable', { skip: NEEDS_BASH }, () => {
+  const { dir, env: e } = env();
+  const { cmd, log } = fakeNotifyCmd(dir);
+  assert.equal(runCli(['config', '--json'], e).json.display_seconds, 20);
+  assert.equal(runCli(['config', 'display', '15s', '--json'], e).json.display_seconds, 15);
+  for (const bad of ['2', '500s', 'long', '-5']) assert.equal(runCli(['config', 'display', bad], e).code, 2, bad);
+  runCli(['add', 'shown longer', '--at', '+1m', '--no-git'], { ...e, REMIND_FAKE_NOW: '2026-11-28T13:58:00.000Z' });
+  runCli(['tick', '--quiet'], { ...e, REMIND_NOTIFY_CMD: cmd });
+  const args = readNotifyLog(log)[0]!;
+  assert.equal(args[args.indexOf('-t') + 1], '15000');
+  assert.equal(runCli(['config', 'display', 'default', '--json'], e).json.display_seconds, 20);
+});

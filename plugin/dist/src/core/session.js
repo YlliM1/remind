@@ -11,3 +11,9 @@ export function detectSession(env = process.env) {
 export function isValidSessionId(id) {
     return ID_RE.test(id);
 }
+export function detectMultiplexer(env = process.env) {
+    const ws = env.HERDR_WORKSPACE_ID?.trim();
+    if (ws && /^[A-Za-z0-9:._-]{1,64}$/.test(ws))
+        return { multiplexer: 'herdr', ref: ws };
+    return null;
+}

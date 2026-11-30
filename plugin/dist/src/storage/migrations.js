@@ -49,4 +49,12 @@ export const migrations = [
       ALTER TABLE tasks ADD COLUMN session_id TEXT;
     `,
     },
+    {
+        // The terminal multiplexer the conversation ran in (herdr), so Resume can reopen it there.
+        version: 3,
+        sql: `
+      ALTER TABLE tasks ADD COLUMN multiplexer TEXT;
+      ALTER TABLE tasks ADD COLUMN multiplexer_ref TEXT;
+    `,
+    },
 ];

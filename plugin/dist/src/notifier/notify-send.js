@@ -76,6 +76,8 @@ export class NotifySendNotifier {
         const args = ['-a', this.appName, '-u', n.urgency, '-p'];
         if (n.transient)
             args.push('-t', '5000', '-h', 'int:transient:1');
+        else if (n.expireMs && n.urgency !== 'critical')
+            args.push('-t', String(n.expireMs));
         if (withActions)
             for (const a of n.actions)
                 args.push('-A', `${a.id}=${a.label}`);

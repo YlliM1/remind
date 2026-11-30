@@ -2,9 +2,10 @@ export const EFFECTIVE = 'coalesce(snoozed_until, due_at)';
 export function insertTask(db, t, nowIso) {
     return db
         .prepare(`INSERT INTO tasks (title, context_summary, project_name, repo_path, git_branch, git_commit,
-                          file_refs, due_at, status, notify_state, assistant, session_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?) RETURNING *`)
-        .get(t.title, t.context_summary, t.project_name, t.repo_path, t.git_branch, t.git_commit, JSON.stringify(t.file_refs), t.due_at, t.due_at ? "pending" : "none", t.assistant ?? null, t.session_id ?? null, nowIso, nowIso);
+                          file_refs, due_at, status, notify_state, assistant, session_id, multiplexer, multiplexer_ref,
+                          created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
+        .get(t.title, t.context_summary, t.project_name, t.repo_path, t.git_branch, t.git_commit, JSON.stringify(t.file_refs), t.due_at, t.due_at ? "pending" : "none", t.assistant ?? null, t.session_id ?? null, t.multiplexer ?? null, t.multiplexer_ref ?? null, nowIso, nowIso);
 }
 export function getTask(db, id) {
     return db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
