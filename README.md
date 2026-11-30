@@ -16,6 +16,9 @@ Needs Node.js 22.13+ and git.
 /remind:setup
 ```
 
+Forgot `/remind:setup`? The next session reminds you, and asking for a reminder before
+setup offers to run it first.
+
 `/remind:setup` walks you through it step by step: it installs the every-minute timer and
 the `remind` command, sends a test notification, then asks a few quick choices (snooze
 buttons, how long reminders stay on screen, …). To update, refresh the marketplace first (otherwise Claude Code keeps

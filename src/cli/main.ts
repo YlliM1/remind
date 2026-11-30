@@ -21,11 +21,11 @@ import {
 } from '../core/time.js';
 import { getMeta, openDb, setMeta, type DB } from '../storage/db.js';
 import type { Status, TaskRow } from '../storage/repo.js';
-import { dbPath } from '../platform/paths.js';
+import { dbPath, libDir } from '../platform/paths.js';
 import { runDoctor } from '../platform/doctor.js';
 import { createNotifier, supportsButtons } from '../notifier/index.js';
-import { runSetup, runUninstall } from '../platform/setup.js';
-import { updateHint } from '../platform/update-check.js';
+import { isOurProgramDir, runSetup, runUninstall } from '../platform/setup.js';
+import { pluginAssistant, updateHint } from '../platform/update-check.js';
 import { tick } from '../scheduler/tick.js';
 import { checkLine, dim, renderPreview, taskDetail, taskLine, where, whenText } from './format.js';
 import { previewNotification } from '../scheduler/messages.js';
@@ -516,6 +516,17 @@ const commands: Record<string, Handler> = {
     try {
       const r = runSetup({ ifInstalled: true });
       if (r.changed && r.steps[0]) lines.push(r.steps[0]);
+    } catch { /* never block a session */ }
+    try {
+      // Plugin installed but remind never set up on this computer: reminders could not pop up.
+      const assistant = pluginAssistant();
+      if (assistant && !isOurProgramDir(libDir())) {
+        lines.push(assistant === "claude"
+          ? "remind: the remind plugin is installed but not set up on this computer yet, so reminders can't pop up. " +
+            "In your first reply, tell the user once, briefly: run /remind:setup (a one-minute guided setup)."
+          : "remind: the remind plugin is installed but not set up on this computer yet, so reminders can't pop up. " +
+            "In your first reply, tell the user once, briefly: ask you to \"set up remind\" (a one-minute guided setup).");
+      }
     } catch { /* never block a session */ }
     try {
       // Claude Code / Codex pass the session's folder as JSON on stdin.
