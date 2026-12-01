@@ -33,7 +33,7 @@ export interface TaskView {
   last_notify_error: string | null;
   notify_gave_up: boolean;
   last_notified_at: string | null;
-  assistant: "claude" | "codex" | null;
+  assistant: "claude" | "codex" | "amp" | null;
   session_id: string | null;
   multiplexer: string | null;
   multiplexer_ref: string | null;
@@ -92,7 +92,7 @@ export interface AddInput {
   repoPath?: string | null;
   branch?: string | null;
   commit?: string | null;
-  assistant?: "claude" | "codex" | null;
+  assistant?: "claude" | "codex" | "amp" | null;
   sessionId?: string | null;
   multiplexer?: string | null;
   multiplexerRef?: string | null;

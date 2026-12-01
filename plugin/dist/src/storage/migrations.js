@@ -57,4 +57,15 @@ export const migrations = [
       ALTER TABLE tasks ADD COLUMN multiplexer_ref TEXT;
     `,
     },
+    {
+        // More assistants than the two the version-2 CHECK allowed (Amp). SQLite cannot change a
+        // CHECK, so the column is replaced by one without it; the program validates the value.
+        version: 4,
+        sql: `
+      ALTER TABLE tasks RENAME COLUMN assistant TO assistant_v2;
+      ALTER TABLE tasks ADD COLUMN assistant TEXT;
+      UPDATE tasks SET assistant = assistant_v2;
+      ALTER TABLE tasks DROP COLUMN assistant_v2;
+    `,
+    },
 ];

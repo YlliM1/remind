@@ -164,7 +164,31 @@ function skillDirs() {
         codexHome,
         claude: path.join(claudeHome, "skills", "remind"),
         codex: path.join(codexHome, "skills", "remind"),
+        // Amp's own user-wide skills folder (what `amp skill add --global` writes to).
+        amp: path.join(ampConfigHome(), "agents", "skills", "remind"),
     };
+}
+function ampConfigHome() {
+    return process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+}
+/** Amp is used on this computer: it is on PATH, or it has a settings folder. */
+export function ampInstalled() {
+    return whichCommand("amp") !== null || fs.existsSync(path.join(ampConfigHome(), "amp"));
+}
+/** Where the standalone Amp skill goes. */
+export function ampSkillDir() {
+    return skillDirs().amp;
+}
+/**
+ * Amp also loads Claude Code's skills (~/.claude/skills and installed Claude plugins), so
+ * when Claude Code already has a remind skill, Amp has it too. Returns what provides it.
+ */
+export function ampSkillFromClaude() {
+    if (claudePluginInstalled())
+        return "the remind plugin for Claude Code";
+    if (isOurSkill(skillDirs().claude))
+        return "the Claude Code skill";
+    return null;
 }
 /** The remind plugin is installed in Claude Code (listed in installed_plugins.json). */
 export function claudePluginInstalled() {
@@ -210,6 +234,16 @@ function syncSkills(r) {
     }
     else if (fs.existsSync(dirs.codexHome)) {
         installSkill(dirs.codex, skillText("codex"), r);
+    }
+    // Amp: runs after the Claude Code step above, so this sees what Claude Code ended up with.
+    const shared = ampSkillFromClaude();
+    if (shared) {
+        removeSkill(dirs.amp, r, `Amp already loads ${shared}`);
+        if (ampInstalled())
+            r.steps.push(`Amp skill → Amp loads ${shared}`);
+    }
+    else if (ampInstalled()) {
+        installSkill(dirs.amp, skillText("amp"), r);
     }
 }
 function isOurSkill(dir) {
@@ -327,6 +361,7 @@ export function runUninstall(opts = {}) {
     const dirs = skillDirs();
     removeSkill(dirs.claude, r, 'uninstall');
     removeSkill(dirs.codex, r, 'uninstall');
+    removeSkill(dirs.amp, r, 'uninstall');
     fs.rmSync(path.join(dataDir(), "claude-plugin"), { force: true });
     if (opts.purge) {
         // Delete only remind's own files, never the whole folder (it may be shared via REMIND_DATA_DIR).

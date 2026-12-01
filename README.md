@@ -1,6 +1,6 @@
 # remind
 
-Tell Claude Code (or Codex) *"remind me at 3 to fix the login bug"* and you get a
+Tell Claude Code (or Codex, or Amp) *"remind me at 3 to fix the login bug"* and you get a
 desktop notification at 15:00, with what you were working on and in which repo.
 Everything stays on your machine. Works on Linux, macOS and Windows.
 
@@ -86,9 +86,19 @@ Without the Codex plugin, any setup above also gives Codex the remind skill
 $remind remind me in 20 minutes to check the build
 ```
 
+**Amp** — no plugin needed. Amp loads Claude Code's skills, so if remind is set up for
+Claude Code on this computer (plugin or not), Amp already has it. Without Claude Code, run
+any setup above with Amp installed: it puts the skill in `~/.config/agents/skills/remind`.
+`remind doctor` shows an `amp` line either way. Reminders made in Amp remember their thread,
+and **Resume** continues it (`amp threads continue <id>`) with the briefing as the first
+message. Limits: Amp has no "continue in a copy", so `resume-mode fork` does not apply; a
+thread Amp has archived has to be unarchived first (Amp says how); there is no
+session-start summary or update hint in Amp (those need a plugin hook); on Windows Amp
+opens without the briefing.
+
 ## Use
 
-In Claude Code, just ask. In Codex, start with `$remind`.
+In Claude Code and Amp, just ask. In Codex, start with `$remind`.
 
 - "remind me in 20 minutes to check the build"
 - "remind me tomorrow to refactor this component"
@@ -111,7 +121,7 @@ remind --help
 
 ## How it works
 
-- Setup installs a `remind` command and a skill for Claude Code and Codex. The skill
+- Setup installs a `remind` command and a skill for Claude Code, Codex and Amp. The skill
   turns what you say into `remind` commands.
 - Reminders are saved in one local SQLite file.
 - A timer runs every minute (systemd on Linux, launchd on macOS, Task Scheduler on

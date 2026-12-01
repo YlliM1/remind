@@ -1,3 +1,8 @@
+export const ASSISTANTS = ['claude', 'codex', 'amp'];
+export const ASSISTANT_NAMES = { claude: 'Claude Code', codex: 'Codex', amp: 'Amp' };
+export function isAssistant(s) {
+    return typeof s === 'string' && ASSISTANTS.includes(s);
+}
 const ID_RE = /^[0-9a-zA-Z][0-9a-zA-Z-]{7,63}$/;
 export function detectSession(env = process.env) {
     const claude = env.CLAUDE_CODE_SESSION_ID?.trim();
@@ -6,6 +11,10 @@ export function detectSession(env = process.env) {
     const codex = (env.CODEX_THREAD_ID || env.CODEX_SESSION_ID)?.trim();
     if (codex && ID_RE.test(codex))
         return { assistant: 'codex', session_id: codex };
+    // Checked last: an assistant started from inside an Amp shell inherits Amp's variable.
+    const amp = env.AMP_CURRENT_THREAD_ID?.trim();
+    if (amp && ID_RE.test(amp))
+        return { assistant: 'amp', session_id: amp };
     return null;
 }
 export function isValidSessionId(id) {

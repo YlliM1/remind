@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openDb, schemaVersion } from '../src/storage/db.js';
 import { addTask, requireTask } from '../src/core/tasks.js';
 import { acquireLock, releaseLock } from '../src/scheduler/lock.js';
@@ -10,13 +11,31 @@ import { tmpDb } from './helpers.js';
 test('WAL mode, schema version, idempotent migrations, 0600 permissions', () => {
   const { db, file } = tmpDb();
   assert.equal((db.prepare('PRAGMA journal_mode').get() as any).journal_mode, 'wal');
-  assert.equal(schemaVersion(db), 3);
+  assert.equal(schemaVersion(db), 4);
   db.close();
   const again = openDb(file);
-  assert.equal(schemaVersion(again), 3);
-  assert.equal((again.prepare('SELECT count(*) n FROM schema_version').get() as any).n, 3);
+  assert.equal(schemaVersion(again), 4);
+  assert.equal((again.prepare('SELECT count(*) n FROM schema_version').get() as any).n, 4);
   if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   again.close();
+});
+
+test('migration 4 keeps saved assistants and allows new ones (Amp)', () => {
+  const { db, file } = tmpDb();
+  db.close();
+  // Rebuild the database as version 3 left it: the assistant column with its CHECK.
+  const old = new DatabaseSync(file);
+  old.exec("ALTER TABLE tasks DROP COLUMN assistant; ALTER TABLE tasks ADD COLUMN assistant TEXT CHECK (assistant IN ('claude', 'codex')); DELETE FROM schema_version WHERE version = 4;");
+  const ins = "INSERT INTO tasks (title, created_at, updated_at, assistant, session_id) VALUES (?, 'x', 'x', ?, 's')";
+  old.prepare(ins).run('old', 'codex');
+  assert.throws(() => old.prepare(ins).run('new', 'amp'), /CHECK/);
+  old.close();
+  const now = openDb(file);
+  assert.equal(schemaVersion(now), 4);
+  assert.equal((now.prepare("SELECT assistant FROM tasks WHERE title = 'old'").get() as any).assistant, 'codex');
+  const t = addTask(now, { title: 'from amp', assistant: 'amp', sessionId: 'T-01a23103-bf67-719b-8204-3412844853ee' }, new Date());
+  assert.equal(requireTask(now, t.id).assistant, 'amp');
+  now.close();
 });
 
 test('data survives close/reopen; ids are never reused', () => {

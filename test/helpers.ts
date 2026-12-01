@@ -28,6 +28,7 @@ export function baseEnv(dbFile: string, extra: Record<string, string> = {}): Nod
     CLAUDE_CODE_SESSION_ID: '',
     CODEX_THREAD_ID: '',
     CODEX_SESSION_ID: '',
+    AMP_CURRENT_THREAD_ID: '',
     HERDR_WORKSPACE_ID: '',
     REMIND_SESSION_CHECK: '0',
     NO_COLOR: '1',

@@ -9,7 +9,7 @@ import { createNotifier } from '../notifier/index.js';
 import { whichCommand } from './exec.js';
 import { binDir, binPath, currentOS, dataDir, dbPath, libDir } from './paths.js';
 import { schedulerForOS } from './scheduler.js';
-import { claudePluginInstalled, codexPluginInstalled } from './setup.js';
+import { ampInstalled, ampSkillDir, ampSkillFromClaude, claudePluginInstalled, codexPluginInstalled } from './setup.js';
 export async function runDoctor(db, now, opts) {
     const checks = [];
     const add = (name, status, detail) => checks.push({ name, status, detail });
@@ -88,6 +88,14 @@ export async function runDoctor(db, now, opts) {
     else if (fs.existsSync(path.join(home, '.codex'))) {
         const codexSkill = path.join(home, '.codex', 'skills', 'remind', 'SKILL.md');
         add('codex', fs.existsSync(codexSkill) ? 'ok' : 'warn', fs.existsSync(codexSkill) ? `skill ${codexSkill}` : `missing ${codexSkill} — run: remind setup`);
+    }
+    if (ampInstalled()) {
+        const shared = ampSkillFromClaude();
+        const ampSkill = path.join(ampSkillDir(), 'SKILL.md');
+        if (shared)
+            add('amp', 'ok', `skill from ${shared} (Amp loads Claude Code skills)`);
+        else
+            add('amp', fs.existsSync(ampSkill) ? 'ok' : 'warn', fs.existsSync(ampSkill) ? `skill ${ampSkill}` : `missing ${ampSkill} — run: remind setup`);
     }
     return checks;
 }

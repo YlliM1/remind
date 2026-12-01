@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ExitCode, RemindError, usage, invalid, notFound, envError } from '../core/errors.js';
 import { detectGit, currentRepoRoot } from '../core/git.js';
-import { detectMultiplexer, detectSession, type Assistant } from '../core/session.js';
+import { ASSISTANTS, ASSISTANT_NAMES, detectMultiplexer, detectSession, isAssistant, type Assistant } from '../core/session.js';
 import { planResume } from '../core/resume.js';
 import { repoSummary } from '../core/repo-summary.js';
 import { runConfigure } from './configure.js';
@@ -47,11 +47,11 @@ Commands:
   done <task>...        reopen <task>...      cancel <task>...     delete <task>...
   reschedule <task>... <TIME|none>
   snooze <task>... <TIME>      (or: snooze <task>... --preset 15m|tomorrow)
-  resume <task> [--print] [--with claude|codex]
+  resume <task> [--print] [--with claude|codex|amp]
                         reopen the assistant conversation the reminder came from, in a
                         new terminal, with a briefing of what changed (--print: briefing only)
   configure             a few step-by-step questions for the main settings
-  config [snooze <list>|snooze default|display <seconds>|session-summary on|off|update-check on|off|resume-with claude|codex|auto|resume-mode continue|fork|resume-in auto|herdr|terminal]
+  config [snooze <list>|snooze default|display <seconds>|session-summary on|off|update-check on|off|resume-with claude|codex|amp|auto|resume-mode continue|fork|resume-in auto|herdr|terminal]
                         show settings; set the snooze buttons, e.g. config snooze 10m,1h,3h,tomorrow
   due [--within +2h]    open tasks due now (or within a window)
   now [--local YYYY-MM-DDTHH:MM]
@@ -324,7 +324,7 @@ const commands: Record<string, Handler> = {
 
   resume(args, ctx) {
     const { values: v, positionals } = parse(args, { print: { type: "boolean" }, with: { type: "string" } });
-    if (v.with && v.with !== "claude" && v.with !== "codex") throw usage("--with must be claude or codex");
+    if (v.with && !isAssistant(v.with)) throw usage("--with must be claude, codex or amp");
     // Prefer open reminders when matching by title; fall back to finished ones.
     let ids: number[];
     try {
@@ -333,12 +333,13 @@ const commands: Record<string, Handler> = {
       if (!(e instanceof RemindError) || e.code !== "not_found") throw e;
       ids = targets(ctx, positionals, "all", "resume");
     }
-    if (ids.length !== 1) throw usage("usage: remind resume <id|title words> [--print] [--with claude|codex]");
+    if (ids.length !== 1) throw usage("usage: remind resume <id|title words> [--print] [--with claude|codex|amp]");
     const task = requireTask(ctx.db(), ids[0]!);
     const configured = getMeta(ctx.db(), "resume_with");
-    const fallback: Assistant = configured === "codex" || configured === "claude"
+    // auto: the first installed assistant, in this order.
+    const fallback: Assistant = isAssistant(configured)
       ? configured
-      : (whichCommand("claude") || !whichCommand("codex") ? "claude" : "codex");
+      : (ASSISTANTS.find((a) => whichCommand(a)) ?? "claude");
     const fork = getMeta(ctx.db(), "resume_mode") === "fork";
     const plan = planResume(task, ctx.now, ctx.tz, { ...(v.with ? { with: v.with as Assistant } : {}), fallback, fork });
     const summary = {
@@ -350,7 +351,7 @@ const commands: Record<string, Handler> = {
       emit(ctx, { ok: true, task: toView(task, ctx.now, ctx.tz), ...summary, briefing: plan.prompt }, () => plan.prompt);
       return ExitCode.OK;
     }
-    const name = plan.assistant === "claude" ? "Claude Code" : "Codex";
+    const name = ASSISTANT_NAMES[plan.assistant];
     const how = plan.resumed ? "continuing the conversation this reminder came from" : "new conversation with a briefing";
     // herdr: open a tab in the workspace the conversation ran in (resume-in auto|herdr|terminal).
     const resumeIn = getMeta(ctx.db(), "resume_in") ?? "auto";
@@ -374,7 +375,7 @@ const commands: Record<string, Handler> = {
       herdrNote = h.error; // fall back to a normal terminal window
     }
     const launch = terminalLaunch(plan.cwd, plan.argv);
-    if (!launch) throw envError(`no terminal found to open; run it yourself in ${plan.cwd}: ${plan.argv[0]}${plan.resumed ? " --resume …" : ""}`);
+    if (!launch) throw envError(`no terminal found to open; run it yourself in ${plan.cwd}: ${plan.manual}`);
     const r = runLaunch(launch);
     if (!r.ok) throw envError(`could not open a terminal: ${r.error}`);
     emit(ctx, { ok: true, task: toView(task, ctx.now, ctx.tz), ...summary, opened_in: "terminal", herdr_error: herdrNote }, () =>
@@ -449,7 +450,7 @@ const commands: Record<string, Handler> = {
     }
     const resumeMode = getMeta(ctx.db(), "resume_mode") ?? "continue";
     if (key === "resume-with" && value !== undefined) {
-      if (value !== "claude" && value !== "codex" && value !== "auto") throw usage("resume-with must be claude, codex or auto");
+      if (!isAssistant(value) && value !== "auto") throw usage("resume-with must be claude, codex, amp or auto");
       setMeta(ctx.db(), "resume_with", value);
     }
     const resumeWith = getMeta(ctx.db(), "resume_with") ?? "auto";
@@ -469,7 +470,7 @@ const commands: Record<string, Handler> = {
       `session-summary ${sessionSummary}   (new sessions in a repo mention its open reminders)\n` +
       `update-check  ${updateCheck}   (plugin: hint at session start when a newer version exists)\n` +
       `resume-with   ${resumeWith}   (assistant for reminders not created in a conversation)` + "\n" +
-      `resume-mode   ${resumeMode}   (continue: same conversation; fork: a copy, original untouched)` + "\n" +
+      `resume-mode   ${resumeMode}   (continue: same conversation; fork: a copy, original untouched; Amp always continues)` + "\n" +
       `resume-in     ${resumeIn}   (auto: herdr tab if the reminder was made in herdr, else a terminal window)`);
     return ExitCode.OK;
   },

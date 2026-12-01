@@ -104,8 +104,8 @@ remind config snooze <list> --json        # set snooze buttons, 1-4 of: Nm, Nh, 
 remind config snooze default --json       # back to 1h,tomorrow
 remind doctor --json [--no-notify]
 remind resume <task> --print --json        # briefing to continue HERE (no new window)
-remind resume <task> [--with claude|codex] --json   # new terminal, reopens the conversation
-remind config resume-with claude|codex|auto --json
+remind resume <task> [--with claude|codex|amp] --json   # new terminal, reopens the conversation
+remind config resume-with claude|codex|amp|auto --json
 ```
 
 `<task>` = an id (`12`, `#12`) or words from the title (`login bug`). Words match open

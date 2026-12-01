@@ -197,6 +197,43 @@ test('Codex: one remind skill — from the plugin when it is installed, standalo
   assert.ok(fs.existsSync(path.join(home, '.claude', 'skills', 'remind', 'SKILL.md')));
 });
 
+test('Amp: its own skill, unless Claude Code already has one (Amp loads those too)', () => {
+  const { home, env } = asUser('linux');
+  const skill = path.join(home, '.config', 'agents', 'skills', 'remind', 'SKILL.md');
+  const claudeSkill = path.join(home, '.claude', 'skills', 'remind', 'SKILL.md');
+  fs.mkdirSync(path.join(home, '.config', 'amp'), { recursive: true }); // pretend Amp is installed
+  const run = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args, '--json'], { env, encoding: 'utf8' });
+  const ampCheck = () => (JSON.parse(run('doctor', '--no-notify').stdout).checks as { name: string; status: string; detail: string }[])
+    .find((c) => c.name === 'amp')!;
+
+  // Setup writes the Claude Code skill, which Amp reads: no second copy for Amp.
+  const first = run('setup');
+  assert.equal(first.status, 0, first.stderr);
+  assert.ok(fs.existsSync(claudeSkill));
+  assert.ok(!fs.existsSync(skill), 'no duplicate Amp skill');
+  assert.ok(JSON.parse(first.stdout).steps.includes('Amp skill → Amp loads the Claude Code skill'));
+  assert.equal(ampCheck().status, 'ok');
+
+  // Someone else's skill sits in the Claude Code folder: Amp gets its own copy.
+  fs.writeFileSync(claudeSkill, 'my own skill');
+  assert.equal(run('setup').status, 0);
+  assert.match(fs.readFileSync(skill, 'utf8'), /remind-managed-skill/);
+  assert.match(fs.readFileSync(skill, 'utf8'), /^> Amp:/m);
+  assert.match(ampCheck().detail, /agents/);
+
+  // Claude Code's skill is ours again: the Amp copy goes away.
+  fs.rmSync(claudeSkill);
+  assert.equal(run('setup').status, 0);
+  assert.ok(!fs.existsSync(skill));
+
+  // Uninstall removes a standalone Amp skill.
+  fs.writeFileSync(claudeSkill, 'my own skill');
+  assert.equal(run('setup').status, 0);
+  assert.ok(fs.existsSync(skill));
+  assert.equal(run('uninstall').status, 0);
+  assert.ok(!fs.existsSync(skill));
+});
+
 test('setup never replaces a newer installed program with an older one', () => {
   const { home, env } = asUser('linux');
   const lib = path.join(home, '.local', 'lib', 'remind');

@@ -21,7 +21,7 @@ export interface TaskRow {
   notify_claimed_at: string | null;
   last_notified_at: string | null;
   snoozed_until: string | null;
-  assistant: "claude" | "codex" | null;
+  assistant: "claude" | "codex" | "amp" | null;
   session_id: string | null;
   multiplexer: string | null;
   multiplexer_ref: string | null;
@@ -39,7 +39,7 @@ export interface NewTask {
   git_commit: string | null;
   file_refs: string[];
   due_at: string | null;
-  assistant?: "claude" | "codex" | null;
+  assistant?: "claude" | "codex" | "amp" | null;
   session_id?: string | null;
   multiplexer?: string | null;
   multiplexer_ref?: string | null;

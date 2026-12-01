@@ -2,6 +2,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { currentOS } from '../platform/paths.js';
+import { ASSISTANT_NAMES } from './session.js';
 import { formatHuman } from './time.js';
 /**
  * "Resume": reopen the assistant conversation a reminder came from, in the right folder,
@@ -150,6 +152,23 @@ function findCodexRollout(dir, sessionId, depth = 0) {
 export function codexSessionExists(sessionId) {
     return findCodexRollout(path.join(codexHome(), 'sessions'), sessionId) !== null;
 }
+/**
+ * Amp takes its first message on stdin (`echo "…" | amp`, `… | amp threads continue <id>`),
+ * not as an argument, so the command is a small sh script; the briefing stays the last
+ * argument like for the other assistants. Amp keeps threads on its server, so whether the
+ * thread still exists is only known when Amp opens it: if it cannot (archived, deleted),
+ * the window stays open with the reason instead of closing at once. Amp has no fork option.
+ * Windows has no sh: Amp opens there without the briefing.
+ */
+export function ampArgv(threadId, prompt, os = currentOS()) {
+    if (os === 'win32')
+        return threadId ? ['amp', 'threads', 'continue', threadId] : ['amp'];
+    if (!threadId)
+        return ['sh', '-c', `printf '%s\n' "$1" | amp`, 'remind', prompt];
+    const script = `printf '%s\n' "$2" | amp threads continue "$1" || { ` +
+        `printf '\nremind: Amp could not reopen thread %s (see above). Press Enter to close.\n' "$1"; read -r _; }`;
+    return ['sh', '-c', script, 'remind', threadId, prompt];
+}
 export function planResume(task, now, tz, opts) {
     const assistant = opts.with ?? task.assistant ?? opts.fallback;
     const repoCwd = task.repo_path && fs.existsSync(task.repo_path) ? task.repo_path : os.homedir();
@@ -162,14 +181,19 @@ export function planResume(task, now, tz, opts) {
                 // Default: continue the same conversation. With fork (remind config resume-mode fork),
                 // --fork-session continues in a copy and leaves the original untouched.
                 const argv = ['claude', '--resume', task.session_id, ...(opts.fork ? ['--fork-session'] : []), prompt];
-                return { assistant, resumed: true, cwd, argv, prompt, note };
+                return { assistant, resumed: true, cwd, argv, manual: `claude --resume ${task.session_id}`, prompt, note };
             }
             note = 'the original Claude Code conversation was not found; starting a new one';
+        }
+        else if (assistant === 'amp') {
+            const prompt = briefing(task, now, tz, true);
+            const argv = ampArgv(task.session_id, prompt, opts.os);
+            return { assistant, resumed: true, cwd: repoCwd, argv, manual: `amp threads continue ${task.session_id}`, prompt, note };
         }
         else {
             if (codexSessionExists(task.session_id)) {
                 const prompt = briefing(task, now, tz, true);
-                return { assistant, resumed: true, cwd: repoCwd, argv: ['codex', 'resume', task.session_id, prompt], prompt, note };
+                return { assistant, resumed: true, cwd: repoCwd, argv: ['codex', 'resume', task.session_id, prompt], manual: `codex resume ${task.session_id}`, prompt, note };
             }
             note = 'the original Codex conversation was not found; starting a new one';
         }
@@ -178,8 +202,9 @@ export function planResume(task, now, tz, opts) {
         note = 'this reminder was not created from an assistant conversation; starting a new one';
     }
     else {
-        note = `the reminder came from ${task.assistant === 'claude' ? 'Claude Code' : 'Codex'}; starting a new ${assistant === 'claude' ? 'Claude Code' : 'Codex'} conversation`;
+        note = `the reminder came from ${task.assistant ? ASSISTANT_NAMES[task.assistant] : 'another assistant'}; starting a new ${ASSISTANT_NAMES[assistant]} conversation`;
     }
     const prompt = briefing(task, now, tz, false);
-    return { assistant, resumed: false, cwd: repoCwd, argv: [assistant, prompt], prompt, note };
+    const argv = assistant === 'amp' ? ampArgv(null, prompt, opts.os) : [assistant, prompt];
+    return { assistant, resumed: false, cwd: repoCwd, argv, manual: assistant, prompt, note };
 }
