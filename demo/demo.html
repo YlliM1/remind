@@ -1,0 +1,393 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>remind demo</title>
+<style>
+  :root {
+    --bg: #0b0d12;
+    --desk1: #1b1f2e;
+    --desk2: #2b2140;
+    --term: #12141b;
+    --term-bar: #1a1d26;
+    --line: #262a36;
+    --fg: #d7dae0;
+    --dim: #7c8293;
+    --accent: #d97757;   /* claude orange */
+    --green: #8fc37a;
+    --blue: #7aa7e0;
+    --yellow: #e5c07b;
+    --red: #e06c75;
+    --mono: "JetBrainsMono Nerd Font", "JetBrains Mono", "Adwaita Mono", monospace;
+    --sans: "Adwaita Sans", "Noto Sans", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1280px; height: 720px; overflow: hidden; background: var(--bg); cursor: none; }
+  body { font-family: var(--sans); color: var(--fg); }
+
+  #desk {
+    position: absolute; inset: 0;
+    background: radial-gradient(1200px 700px at 80% -10%, #3a2a52 0%, transparent 60%),
+                radial-gradient(900px 600px at -10% 110%, #1f3a4a 0%, transparent 60%),
+                linear-gradient(160deg, var(--desk1), var(--desk2));
+  }
+  /* top bar (like a tiling WM bar) */
+  #bar {
+    position: absolute; top: 0; left: 0; right: 0; height: 30px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 16px; font: 13px var(--mono); color: #aab0c0;
+    background: rgba(10, 12, 18, .55); backdrop-filter: blur(6px);
+  }
+  #bar .ws span { display: inline-block; width: 22px; text-align: center; opacity: .5; }
+  #bar .ws span.on { opacity: 1; color: var(--accent); }
+  #clock { font-variant-numeric: tabular-nums; transition: color .3s; }
+  #clock.fast { color: var(--yellow); }
+
+  /* terminal windows */
+  .term {
+    position: absolute; background: var(--term); border: 1px solid var(--line);
+    border-radius: 10px; overflow: hidden;
+    box-shadow: 0 30px 80px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.02) inset;
+    transition: transform .6s cubic-bezier(.2,.8,.2,1), opacity .6s, filter .6s;
+  }
+  .term .tb {
+    height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+    background: var(--term-bar); border-bottom: 1px solid var(--line);
+    font: 12.5px var(--mono); color: var(--dim);
+  }
+  .term .tb i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; background: #3a3f4d; }
+  .term .tb b { font-weight: 500; margin-left: 8px; color: #a9afbf; }
+  .term .body {
+    position: absolute; top: 34px; left: 0; right: 0; bottom: 0;
+    padding: 18px 22px; font: 14.5px/1.55 var(--mono); white-space: pre-wrap;
+    overflow: hidden;
+  }
+  .term .scroll { position: absolute; left: 22px; right: 22px; bottom: 18px; }
+  .term.dim { filter: brightness(.45) saturate(.6); }
+  .term.hidden { opacity: 0; transform: translateY(30px) scale(.97); pointer-events: none; }
+
+  #t1 { left: 70px; top: 62px; width: 1140px; height: 620px; }
+  #t2 { left: 150px; top: 92px; width: 1000px; height: 580px; }
+
+  .welcome { border: 1px solid var(--accent); border-radius: 6px; padding: 8px 14px; margin-bottom: 14px; display: inline-block; }
+  .welcome .s { color: var(--accent); }
+  .u { color: var(--fg); }
+  .u .p { color: var(--dim); }
+  .msg { margin: 10px 0 0; }
+  .dot { color: var(--accent); }
+  .dot.g { color: var(--green); }
+  .tool { color: var(--fg); font-weight: 600; }
+  .arg { color: var(--dim); font-weight: 400; }
+  .out { color: var(--dim); padding-left: 2ch; }
+  .out .k { color: #9aa0b0; }
+  .ok { color: var(--green); }
+  .hl { color: var(--accent); }
+  .warn { color: var(--yellow); }
+  .box { color: #cfd3db; margin: 6px 0 0 2ch; }
+  .spin { color: var(--accent); }
+
+  .prompt {
+    margin-top: 12px; border: 1px solid #3a3f4d; border-radius: 6px; padding: 8px 12px;
+    display: flex; gap: 10px; align-items: flex-start; min-height: 42px;
+  }
+  .prompt .gt { color: var(--dim); }
+  .prompt input {
+    flex: 1; background: transparent; border: 0; outline: 0; color: var(--fg);
+    font: inherit; caret-color: var(--accent); padding: 0;
+  }
+  .hint { color: #555b6b; font-size: 12px; margin-top: 6px; }
+
+  /* desktop notification */
+  #notif {
+    position: absolute; top: 46px; right: 20px; width: 480px;
+    background: rgba(28, 31, 42, .97); border: 1px solid #3c4152; border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.55); padding: 14px 16px 12px;
+    font-family: var(--sans); transform: translateX(520px); transition: transform .55s cubic-bezier(.2,.9,.25,1.05);
+  }
+  #notif.show { transform: translateX(0); }
+  #notif .app { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); margin-bottom: 8px; }
+  #notif .app .ic { width: 18px; height: 18px; border-radius: 5px; background: var(--accent); display: grid; place-items: center; color: #1a1a1a; font: 700 11px var(--mono); }
+  #notif h3 { margin: 0 0 3px; font-size: 15.5px; font-weight: 650; color: #f1f2f5; }
+  #notif .meta { font-size: 12.5px; color: var(--yellow); margin-bottom: 6px; }
+  #notif p { margin: 0 0 12px; font-size: 13px; line-height: 1.45; color: #c3c7d1; }
+  #notif .btns { display: flex; gap: 6px; }
+  #notif button {
+    flex: 1; background: #2c3141; color: #e6e8ee; border: 1px solid #3d4356; border-radius: 7px;
+    font: 500 12.5px var(--sans); padding: 7px 4px; cursor: none; white-space: nowrap; transition: background .15s, transform .1s;
+  }
+  #notif button.primary { background: #4a3328; border-color: #7a4c38; color: #ffd9c7; }
+  #notif button.hover { background: #3a4155; }
+  #notif button.primary.hover { background: #6a4433; }
+  #notif button.press { transform: scale(.95); }
+
+  /* captions — playwright-style step labels */
+  #cap {
+    position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(10px);
+    background: rgba(10,12,18,.88); border: 1px solid #333949; border-radius: 999px;
+    padding: 10px 22px; font: 600 16px var(--sans); color: #f2f3f6; opacity: 0;
+    transition: opacity .35s, transform .35s; white-space: nowrap; display: flex; align-items: center; gap: 10px;
+    z-index: 50;
+  }
+  #cap.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #cap .n { background: var(--accent); color: #1a1310; border-radius: 999px; font: 700 12px var(--mono); padding: 2px 8px; }
+
+  /* time-lapse overlay */
+  #lapse {
+    position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+    opacity: 0; transition: opacity .4s; z-index: 40;
+  }
+  #lapse.show { opacity: 1; }
+  #lapse { background: radial-gradient(600px 300px at 50% 50%, rgba(8,10,16,.92), rgba(8,10,16,.55)); }
+  #lapse .big { font: 700 120px var(--mono); color: #fff; text-shadow: 0 10px 40px rgba(0,0,0,.6); font-variant-numeric: tabular-nums; }
+  #lapse .sub { text-align: center; font: 500 18px var(--sans); color: #c9cdd8; margin-top: 4px; }
+
+  /* title / end cards */
+  .card {
+    position: absolute; inset: 0; display: grid; place-items: center; z-index: 60;
+    background: radial-gradient(900px 500px at 50% 40%, #2a2038, #0b0d12);
+    transition: opacity .7s;
+  }
+  .card.hidden { opacity: 0; pointer-events: none; }
+  .card .logo { font: 800 76px var(--mono); letter-spacing: -2px; color: #fff; text-align: center; }
+  .card .logo span { color: var(--accent); }
+  .card .tag { font: 500 22px var(--sans); color: #c5c9d4; text-align: center; margin-top: 6px; }
+  .card .cmds { margin-top: 30px; font: 15px/1.9 var(--mono); background: #12141b; border: 1px solid var(--line); border-radius: 10px; padding: 14px 24px; color: #cfd3db; }
+  .card .cmds .p { color: var(--accent); }
+  .card .small { margin-top: 18px; font: 14px var(--sans); color: var(--dim); text-align: center; }
+
+  /* cursor */
+  #cursor {
+    position: absolute; left: 0; top: 0; width: 22px; height: 22px; z-index: 100; pointer-events: none;
+    transform: translate(-100px, -100px); transition: opacity .3s;
+  }
+  #cursor svg { filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
+  .ripple {
+    position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
+    border: 2px solid var(--accent); z-index: 99; pointer-events: none;
+    animation: rip .5s ease-out forwards;
+  }
+  @keyframes rip { to { transform: scale(3.4); opacity: 0; } }
+</style>
+</head>
+<body>
+<div id="desk"></div>
+<div id="bar">
+  <div class="ws"><span class="on">1</span><span>2</span><span>3</span><span>4</span></div>
+  <div>~/Projects/webapp</div>
+  <div id="clock">Sat 5 Dec 13:20</div>
+</div>
+
+<div class="term" id="t1">
+  <div class="tb"><i></i><i></i><i></i><b>claude — ~/Projects/webapp (main)</b></div>
+  <div class="body"><div class="scroll" id="s1">
+<div class="welcome"><span class="s">✻</span> Welcome to <b>Claude Code</b>   <span style="color:var(--dim)">remind plugin enabled</span></div>
+<div id="log1"></div>
+<div class="prompt"><span class="gt">&gt;</span><input id="in1" autocomplete="off" spellcheck="false"></div>
+<div class="hint">? for shortcuts</div>
+  </div></div>
+</div>
+
+<div class="term hidden" id="t2">
+  <div class="tb"><i></i><i></i><i></i><b>claude --resume — ~/Projects/webapp (main)</b></div>
+  <div class="body"><div class="scroll" id="s2">
+<div id="log2"></div>
+<div class="prompt"><span class="gt">&gt;</span><input id="in2" autocomplete="off" spellcheck="false"></div>
+<div class="hint">? for shortcuts</div>
+  </div></div>
+</div>
+
+<div id="notif">
+  <div class="app"><div class="ic">r</div>remind · now</div>
+  <h3>Fix login redirect loop</h3>
+  <div class="meta">Due now · webapp · main</div>
+  <p>After the OAuth callback, /auth/callback bounces back to /login because the session cookie is SameSite=Strict. Switch to Lax and add a test.</p>
+  <div class="btns">
+    <button class="primary" id="b-resume">Resume</button>
+    <button id="b-done">Done</button>
+    <button>Snooze 1h</button>
+    <button>Tomorrow 9:00</button>
+  </div>
+</div>
+
+<div id="lapse"><div><div class="big" id="lapseClock">13:20</div><div class="sub">Claude Code closed · the timer keeps watching</div></div></div>
+
+<div id="cap"><span class="n" id="capn">1</span><span id="capt"></span></div>
+
+<div class="card" id="title">
+  <div>
+    <div class="logo"><span>⏰</span> remind</div>
+    <div class="tag">Reminders that remember what you were working on.</div>
+    <div class="small">A Claude Code &amp; Codex plugin · everything stays on your machine</div>
+  </div>
+</div>
+
+<div class="card hidden" id="end">
+  <div>
+    <div class="logo"><span>⏰</span> remind</div>
+    <div class="tag">Ask in plain words. Get notified. Pick up right where you left off.</div>
+    <div class="cmds">
+<div><span class="p">&gt;</span> /plugin marketplace add YlliM1/remind</div>
+<div><span class="p">&gt;</span> /plugin install remind@remind</div>
+<div><span class="p">&gt;</span> /remind:setup</div>
+    </div>
+    <div class="small">Linux · macOS · Windows — local SQLite, no account, no cloud</div>
+  </div>
+</div>
+
+<div id="cursor"><svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 2 L3 18 L7.5 14 L10.5 20.5 L13 19.4 L10.2 13 L16 13 Z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// cursor follows real (Playwright) mouse events
+const cur = $('#cursor');
+document.addEventListener('mousemove', (e) => { cur.style.transform = `translate(${e.clientX - 3}px, ${e.clientY - 2}px)`; });
+document.addEventListener('mousedown', (e) => {
+  const r = document.createElement('div'); r.className = 'ripple';
+  r.style.left = e.clientX + 'px'; r.style.top = e.clientY + 'px';
+  document.body.appendChild(r); setTimeout(() => r.remove(), 600);
+});
+// hover states for the notification buttons
+document.querySelectorAll('#notif button').forEach((b) => {
+  b.addEventListener('mouseenter', () => b.classList.add('hover'));
+  b.addEventListener('mouseleave', () => b.classList.remove('hover'));
+  b.addEventListener('mousedown', () => b.classList.add('press'));
+  b.addEventListener('mouseup', () => b.classList.remove('press'));
+});
+
+function add(log, html) { const d = document.createElement('div'); d.innerHTML = html; $(log).appendChild(d); return d; }
+
+async function stream(log, html, cps = 260) {
+  // reveal text character by character, keeping markup intact
+  const d = add(log, '');
+  const tmp = document.createElement('div'); tmp.innerHTML = html;
+  const walk = async (src, dst) => {
+    for (const n of [...src.childNodes]) {
+      if (n.nodeType === 3) {
+        const t = document.createTextNode(''); dst.appendChild(t);
+        const s = n.textContent; const step = Math.max(1, Math.round(cps / 60));
+        for (let i = 0; i < s.length; i += step) { t.textContent = s.slice(0, i + step); await sleep(16); }
+      } else {
+        const c = n.cloneNode(false); dst.appendChild(c); await walk(n, c);
+      }
+    }
+  };
+  await walk(tmp, d);
+  return d;
+}
+
+async function spinner(log, label, ms) {
+  const frames = ['·', '✢', '✳', '✶', '✻', '✽'];
+  const d = add(log, '');
+  const t0 = performance.now();
+  let i = 0;
+  while (performance.now() - t0 < ms) { d.innerHTML = `<span class="spin">${frames[i++ % frames.length]}</span> <span style="color:var(--dim)">${label}…</span>`; await sleep(110); }
+  d.remove();
+}
+
+function userLine(log, text) { add(log, `<div class="msg u"><span class="p">&gt;</span> ${esc(text)}</div>`); }
+function toolLine(log, name, arg) {
+  return add(log, `<div class="msg"><span class="dot g">⏺</span> <span class="tool">${name}</span><span class="arg">(${esc(arg)})</span></div>`);
+}
+
+const PREVIEW = `┌──────────────────────────────────────────────────────┐
+│ Fix login redirect loop                              │
+│ Due today 15:00                                      │
+│ webapp · main                                        │
+│ After the OAuth callback, /auth/callback bounces     │
+│ back to /login because the session cookie is         │
+│ SameSite=Strict. Switch to Lax and add a test.       │
+│  [ Resume ] [ Done ] [ Snooze 1h ] [ Tomorrow 9:00 ] │
+└──────────────────────────────────────────────────────┘`;
+
+window.demo = {
+  async caption(n, text) {
+    const c = $('#cap'); c.classList.remove('show'); await sleep(250);
+    $('#capn').textContent = n; $('#capt').textContent = text; c.classList.add('show');
+  },
+  hideCaption() { $('#cap').classList.remove('show'); },
+  hideTitle() { $('#title').classList.add('hidden'); },
+  showEnd() { $('#end').classList.remove('hidden'); },
+
+  async scene1Reply(text) {
+    const L = '#log1';
+    $('#in1').value = '';
+    userLine(L, text);
+    await spinner(L, 'Thinking', 900);
+    toolLine(L, 'Skill', 'remind');
+    await sleep(350);
+    toolLine(L, 'Bash', 'remind now --json');
+    await sleep(300);
+    add(L, `<div class="out">⎿ <span class="k">Saturday 2026-12-05 13:20 · Europe/Tirane +01:00</span></div>`);
+    await sleep(500);
+    toolLine(L, 'Bash', 'remind add "Fix login redirect loop" --at 2026-12-05T15:00:00+01:00 --context "After the OAuth callback…" --file-ref src/auth/callback.ts --json');
+    await spinner(L, 'Saving', 700);
+    add(L, `<div class="out">⎿ <span class="ok">ok</span> <span class="k">task #1 · notify 15:00 · webapp@main @ 4f2c1a9</span></div>`);
+    await sleep(500);
+    await stream(L, `<div class="msg"><span class="dot">⏺</span> Reminder <b>#1</b> "Fix login redirect loop" — <span class="hl">Sat 5 Dec 15:00</span> · webapp@main</div>`);
+    await sleep(250);
+    const box = add(L, `<div class="box"></div>`);
+    for (const line of PREVIEW.split('\n')) { box.textContent += (box.textContent ? '\n' : '') + line; await sleep(70); }
+  },
+
+  async lapse() {
+    $('#t1').classList.add('dim');
+    $('#lapse').classList.add('show');
+    $('#clock').classList.add('fast');
+    let m = 13 * 60 + 20;
+    const end = 15 * 60;
+    while (m < end) {
+      m = Math.min(end, m + 2);
+      const s = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+      $('#lapseClock').textContent = s; $('#clock').textContent = `Sat 5 Dec ${s}`;
+      await sleep(38);
+    }
+    await sleep(600);
+    $('#lapse').classList.remove('show');
+    $('#clock').classList.remove('fast');
+  },
+  showNotif() { $('#notif').classList.add('show'); },
+  hideNotif() { $('#notif').classList.remove('show'); },
+
+  async scene2Resume() {
+    $('#t1').classList.add('hidden');
+    await sleep(250);
+    $('#t2').classList.remove('hidden');
+    const L = '#log2';
+    $('#log2').innerHTML = '<div style="opacity:.5">' + $('#log1').innerHTML + '</div>';
+    await sleep(600);
+    add(L, `<div style="color:var(--dim)">↻ Resumed the conversation from 13:20 — reminder #1 “Fix login redirect loop”</div>`);
+    await sleep(400);
+    toolLine(L, 'Bash', 'remind resume 1 --print --json');
+    await sleep(300);
+    add(L, `<div class="out">⎿ <span class="k">briefing · 2 commits on main since 4f2c1a9 · file: src/auth/callback.ts</span></div>`);
+    await sleep(300);
+    toolLine(L, 'Read', 'src/auth/callback.ts');
+    await spinner(L, 'Looking at the code', 900);
+    await stream(L, `<div class="msg"><span class="dot">⏺</span> Picking up <b>Fix login redirect loop</b>.
+  · Since 13:20, main got 2 commits — neither touches auth.
+  · <span class="hl">src/auth/callback.ts:42</span> still sets the session cookie with <span class="warn">sameSite: "strict"</span>,
+    so the browser drops it on the redirect back from the OAuth provider.
+  Next step: switch it to <span class="ok">"lax"</span> and add a test for the callback redirect. Go ahead?</div>`, 320);
+  },
+
+  async scene3List(text) {
+    const L = '#log2';
+    $('#in2').value = '';
+    userLine(L, text);
+    await spinner(L, 'Thinking', 600);
+    toolLine(L, 'Bash', 'remind list --today --json');
+    await sleep(350);
+    add(L, `<div class="out">⎿ <span class="k">3 tasks</span></div>`);
+    await sleep(300);
+    await stream(L, `<div class="msg"><span class="dot">⏺</span> Today in webapp:
+  <span style="color:var(--red)">!</span> <b>#2</b>  13:40  Check the build <span style="color:var(--red)">(overdue)</span>
+    <b>#1</b>  15:00  Fix login redirect loop <span style="color:var(--dim)">← in progress</span>
+    <b>#3</b>  17:00  Reply to Arta about the Q4 invoice</div>`, 320);
+  },
+};
+</script>
+</body>
+</html>

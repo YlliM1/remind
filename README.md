@@ -4,6 +4,8 @@ Tell Claude Code (or Codex, or Amp) *"remind me at 3 to fix the login bug"* and 
 desktop notification at 15:00, with what you were working on and in which repo.
 Everything stays on your machine. Works on Linux, macOS and Windows.
 
+[![remind demo: ask Claude Code for a reminder, get a desktop notification, resume the conversation](demo/remind-demo.gif)](demo/remind-demo.mp4)
+
 ## Setup
 
 Needs Node.js 22.13+ and git.
