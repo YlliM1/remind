@@ -1,16 +1,17 @@
 # remind
 
-Tell Claude Code (or Codex, or Amp) *"remind me at 3 to fix the login bug"* and you get a
-desktop notification at 15:00, with what you were working on and in which repo.
-Everything stays on your machine. Works on Linux, macOS and Windows.
+Tell your coding assistant *"remind me at 3 to fix the login bug"* and at 15:00 you get a
+desktop notification saying what you were working on, and in which repo. Click **Resume**
+to pick the conversation back up. Works with Claude Code, Codex and Amp on Linux, macOS and
+Windows. Everything stays on your machine.
 
 [![remind demo: ask Claude Code for a reminder, get a desktop notification, resume the conversation](demo/remind-demo.gif)](demo/remind-demo.mp4)
 
-## Setup
+## Install
 
 Needs Node.js 22.13+ and git.
 
-**Claude Code plugin** (recommended) — in Claude Code:
+**Claude Code** (recommended):
 
 ```
 /plugin marketplace add YlliM1/remind
@@ -18,133 +19,76 @@ Needs Node.js 22.13+ and git.
 /remind:setup
 ```
 
-Forgot `/remind:setup`? The next session reminds you, and asking for a reminder before
-setup offers to run it first.
+`/remind:setup` installs a timer and the `remind` command (no admin rights), sends a test
+notification and asks a few preferences.
 
-`/remind:setup` walks you through it step by step: it installs the every-minute timer and
-the `remind` command, sends a test notification, then asks a few quick choices (snooze
-buttons, how long reminders stay on screen, …). To update, refresh the marketplace first (otherwise Claude Code keeps
-saying "On latest version"), then update the plugin, in a terminal:
+**Codex**: run `codex plugin marketplace add YlliM1/remind` and
+`codex plugin add remind@remind`, then ask Codex to *"set up remind"* (approve it running
+outside the sandbox). Start requests with `$remind`.
 
-```bash
-claude plugin marketplace update remind
-claude plugin update remind@remind
-```
+**Amp**: nothing extra. Amp uses Claude Code's skills, so it works once remind is set up
+for Claude Code. Without Claude Code, use the manual install below.
 
-and restart Claude Code.
-
-Or turn on auto-update for the `remind` marketplace in `/plugin`. The next session refreshes
-the installed program. You don't have to remember to check: once a day, at the start of a
-session, remind looks at GitHub and the assistant tells you when a newer version exists
-(`remind config update-check off` to turn that off).
-The repository is private: the machine needs git access to it (e.g. `gh auth login`
-and `gh auth setup-git`). Remove with `/remind:uninstall`.
-
-**Without the plugin — Linux / macOS**
+**Without a plugin**:
 
 ```bash
 git clone https://github.com/YlliM1/remind.git ~/Projects/remind
-cd ~/Projects/remind
-./install.sh
+cd ~/Projects/remind && ./install.sh
 ```
 
-**Without the plugin — Windows** (PowerShell)
+On Windows (PowerShell), replace `./install.sh` with
+`npm ci; npm run build; node dist/src/cli/main.js setup`. Open a new terminal afterwards.
 
-```powershell
-git clone https://github.com/YlliM1/remind.git $HOME\Projects\remind
-cd $HOME\Projects\remind
-npm ci; npm run build; node dist/src/cli/main.js setup; node dist/src/cli/main.js configure
-```
-
-Then open a new terminal and check it works (sends a test notification):
-
-```bash
-remind doctor
-```
-
-`install.sh` asks the same quick choices at the end; change them any time with
-`remind configure`.
-
-To update: `git pull`, then run the setup again. To remove: `remind uninstall`
-(add `--purge` to also delete your reminders).
-
-**Codex plugin** — in a terminal:
-
-```bash
-codex plugin marketplace add YlliM1/remind
-codex plugin add remind@remind
-```
-
-Then, in a new Codex session, ask it to *"set up remind"* (this runs the plugin's setup
-skill; approve it when Codex asks to run outside its sandbox — setup has to register the
-timer). Skip this step if remind is already set up on the machine, e.g. from Claude Code:
-both assistants share the same reminders. Update with
-`codex plugin marketplace upgrade remind`; remove with `codex plugin remove remind@remind`.
-
-Without the Codex plugin, any setup above also gives Codex the remind skill
-(`~/.codex/skills/remind`). Either way, start your request with `$remind`:
-
-```
-$remind remind me in 20 minutes to check the build
-```
-
-**Amp** — no plugin needed. Amp loads Claude Code's skills, so if remind is set up for
-Claude Code on this computer (plugin or not), Amp already has it. Without Claude Code, run
-any setup above with Amp installed: it puts the skill in `~/.config/agents/skills/remind`.
-`remind doctor` shows an `amp` line either way. Reminders made in Amp remember their thread,
-and **Resume** continues it (`amp threads continue <id>`) with the briefing as the first
-message. Limits: Amp has no "continue in a copy", so `resume-mode fork` does not apply; a
-thread Amp has archived has to be unarchived first (Amp says how); there is no
-session-start summary or update hint in Amp (those need a plugin hook); on Windows Amp
-opens without the briefing.
+Check it works with `remind doctor`. Codex and Claude Code share the same reminders, so set up
+once per computer.
 
 ## Use
 
-In Claude Code and Amp, just ask. In Codex, start with `$remind`.
+Just ask (in Codex, start with `$remind`):
 
 - "remind me in 20 minutes to check the build"
 - "remind me tomorrow to refactor this component"
 - "save this bug for later"
 - "what do I need to do today?"
-- "snooze that 1h" / "mark the login bug done" / "push it to Monday"
+- "snooze that 1h" · "mark the login bug done" · "push it to Monday"
 
-After saving a reminder, the assistant shows a preview of the notification you'll get.
-When you start a new session in a repo, the assistant mentions that repo's open reminders
-(overdue first) and offers to resume one (`remind config session-summary off` to stop it).
-
-Or from the terminal:
-
-```bash
-remind add "Check the build" --at +20m
-remind list
-remind done 12              # or by title words: remind done login bug
-remind --help
-```
+The assistant shows a preview of each notification. When you open a repo, it mentions that
+repo's open reminders. From a terminal: `remind add "Check the build" --at +20m`,
+`remind list`, `remind done 12`, `remind --help`.
 
 ## How it works
 
-- Setup installs a `remind` command and a skill for Claude Code, Codex and Amp. The skill
-  turns what you say into `remind` commands.
-- Reminders are saved in one local SQLite file.
-- A timer runs every minute (systemd on Linux, launchd on macOS, Task Scheduler on
-  Windows) and sends a notification for anything due — even when the assistant is closed.
-- On Linux and macOS, notifications have **Resume**, **Done** and snooze buttons (default 1h and
-  tomorrow 9:00 — change with `remind config snooze 15m,1h,tomorrow`). **Resume** opens
-  your terminal and continues the assistant conversation the reminder came from, with a
-  short summary of what changed since (`remind config resume-mode fork` to continue in a
-  copy instead). Reminders made inside [herdr](https://herdr.dev) resume in a new tab of the
-  same herdr workspace (`remind config resume-in auto|herdr|terminal`). On Windows
-  there are no buttons yet: use `remind resume <task>`
-  or ask the assistant to "resume …".
-- On macOS, setup builds a small background app, `Remind.app`, from source with the Xcode
-  Command Line Tools (`xcode-select --install` if you don't have them; git usually installed
-  them already). macOS then asks once to allow notifications from **remind**, with no Script
-  Editor step, and the buttons work. Its reminders stay on screen until you dismiss them
-  (switch to banners in System Settings → Notifications → remind). Without the tools, remind
-  falls back to Script Editor notifications without buttons.
-- On Linux and Windows, reminders stay on screen for 20 seconds (`remind config display 30s` to change it);
-  missed ones stay until you dismiss them.
-- Each reminder notifies once. If your computer was asleep or off, you get them as
-  "missed" when you're back.
+- Reminders live in a local SQLite file. A timer (systemd, launchd or Task Scheduler) checks
+  every minute and notifies you even when the assistant is closed. Reminders missed while
+  the computer was off arrive when it's back.
+- Notifications have **Resume**, **Done** and snooze buttons on Linux and macOS. Resume opens
+  your terminal in the original conversation, with a summary of what changed since. On
+  Windows, use `remind resume <task>` or ask the assistant.
+- On macOS, setup builds a small `Remind.app` with the Xcode Command Line Tools
+  (`xcode-select --install`), so macOS asks once to allow notifications from "remind".
+  Without the tools, notifications come from Script Editor and have no buttons.
 
-Not working? Run `remind doctor`.
+## Settings
+
+Change them with `remind configure`, or one at a time:
+
+| Command | What it does |
+|---|---|
+| `remind config snooze 15m,1h,tomorrow` | Snooze buttons (default `1h,tomorrow`) |
+| `remind config display 30s` | How long notifications stay on screen (Linux, Windows) |
+| `remind config resume-mode fork` | Resume in a copy of the conversation |
+| `remind config resume-in herdr` | Where Resume opens: `auto`, `herdr` or `terminal` |
+| `remind config session-summary off` | Don't mention reminders when a session starts |
+| `remind config update-check off` | Don't check GitHub for new versions |
+
+## Update and remove
+
+- **Claude Code**: `claude plugin marketplace update remind`, then
+  `claude plugin update remind@remind`, and restart. Or turn on auto-update in `/plugin`.
+  The assistant tells you when a new version is out.
+- **Codex**: `codex plugin marketplace upgrade remind`.
+- **Manual install**: `git pull`, then run the install again.
+- **Remove**: `/remind:uninstall` in Claude Code, `codex plugin remove remind@remind` in Codex,
+  or `remind uninstall` (add `--purge` to delete your reminders too).
+
+Something wrong? Run `remind doctor`.
