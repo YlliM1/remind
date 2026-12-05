@@ -20,6 +20,10 @@ Run `R setup --from-plugin`.
   systemctl / launchctl / schtasks, your sandbox blocked it: re-run the same command with
   sandbox escalation (ask the user to approve; it only writes inside their home folder).
 - Tell the user in one line what was installed (from the ✓ lines) plus any `!` warnings.
+- macOS: if a line says macOS now asks to allow notifications from "remind", tell the user to
+  click **Allow** on that prompt before going on. If a warning says the Xcode Command Line
+  Tools are missing, offer: run `xcode-select --install` (the user confirms Apple's install
+  dialog), then run setup again — otherwise notifications fall back to Script Editor.
 
 ### Step 2 — Test notification
 
@@ -59,8 +63,11 @@ by running /remind:setup again or `remind configure` in a terminal.
 
 Notes per system:
 - **Linux:** systemd user timer + notify-send. Reminders have Resume, Done and snooze buttons.
-- **macOS:** launchd agent. The first notification may ask to allow notifications for
-  "Script Editor" (System Settings → Notifications). No buttons yet.
+- **macOS:** launchd agent + Remind.app, a small notifier app setup builds with the Xcode
+  Command Line Tools. macOS asks once to allow "remind"; reminders have Resume, Done and
+  snooze buttons. Turned off in System Settings → Notifications → remind? doctor says so.
+  Without the tools: Script Editor notifications (the user has to allow "Script Editor"),
+  no buttons.
 - **Windows:** Task Scheduler + Windows toasts. `remind` is added to the user PATH; a new
   terminal / session is needed before `remind` works there. No buttons yet.
 

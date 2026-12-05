@@ -1,3 +1,4 @@
+import { macAppInstalled } from '../platform/macos-app.js';
 import { currentOS } from '../platform/paths.js';
 import { MacNotifier } from './macos.js';
 import { NotifySendNotifier, optionsFromEnv } from './notify-send.js';
@@ -17,5 +18,6 @@ export function createNotifier(env = process.env, opts = {}) {
 }
 /** Whether notifications on this machine get clickable Done/Snooze buttons. */
 export function supportsButtons() {
-    return currentOS() === 'linux';
+    const os = currentOS();
+    return os === 'linux' || (os === 'darwin' && macAppInstalled());
 }

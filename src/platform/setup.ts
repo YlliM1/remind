@@ -5,13 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { whichCommand } from './exec.js';
+import { installMacApp, uninstallMacApp } from './macos-app.js';
 import { binDir, binPath, currentOS, dataDir, libDir } from './paths.js';
 import { schedulerForOS } from './scheduler.js';
 import { cmdEscape, shQuote } from './quote.js';
 
 /** Root of the package this code runs from (contains dist/, libexec/, adapters/, package.json). */
 export const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const PAYLOAD = ['dist/src', 'libexec', 'adapters', 'package.json'];
+const PAYLOAD = ['dist/src', 'libexec', 'adapters', 'native', 'package.json'];
 const SKILL_MARKER = 'remind-managed-skill';
 const WRAPPER_MARKER = 'Installed by remind';
 
@@ -332,6 +333,11 @@ export function runSetup(opts: SetupOptions = {}): SetupResult {
   scheduler.install({ node, cli });
   r.steps.push(`${scheduler.name} → runs "remind tick" every minute`);
 
+  // macOS: remind's own notifier app (Allow prompt for "remind", buttons). No-op elsewhere.
+  const mac = installMacApp();
+  if (mac.step) r.steps.push(mac.step);
+  if (mac.warning) r.warnings.push(mac.warning);
+
   syncSkills(r);
   fs.rmSync(path.join(dataDir(), "claude-plugin"), { force: true }); // marker used by an earlier version
 
@@ -359,6 +365,8 @@ export function runUninstall(opts: { purge?: boolean } = {}): SetupResult {
       r.warnings.push(`left ${lib} alone: it was not created by remind`);
     }
   }
+  const app = uninstallMacApp();
+  if (app) r.steps.push(`removed ${app}`);
   const dirs = skillDirs();
   removeSkill(dirs.claude, r, 'uninstall');
   removeSkill(dirs.codex, r, 'uninstall');
