@@ -118,9 +118,10 @@ export function installMacApp(): MacAppResult {
       if (build.status !== 0) {
         throw new Error(`could not build Remind.app: ${(build.stderr || String(build.error ?? '')).trim().split('\n').slice(-3).join(' ').slice(0, 300)}`);
       }
+      // Everything inside the bundle must be in place before signing, or the seal breaks.
+      fs.writeFileSync(path.join(stage, 'Contents', 'Resources', 'source-hash'), hash + '\n');
       const sign = spawnSync('codesign', ['--force', '--sign', '-', '--identifier', MAC_APP_BUNDLE_ID, stage], { encoding: 'utf8', timeout: 60_000 });
       if (sign.status !== 0) throw new Error(`could not sign Remind.app: ${(sign.stderr ?? '').trim().slice(0, 300)}`);
-      fs.writeFileSync(path.join(stage, 'Contents', 'Resources', 'source-hash'), hash + '\n');
       fs.rmSync(dir, { recursive: true, force: true });
       fs.renameSync(stage, dir);
     } catch (e) {
