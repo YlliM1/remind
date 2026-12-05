@@ -44,6 +44,9 @@ jobs:
       - name: setup + real scheduler smoke test
         if: matrix.os != 'ubuntu-latest'
         shell: bash
+        # Remind.app is checked on its own below: a headless runner can't click "Allow".
+        env:
+          REMIND_MAC_APP: '0'
         run: |
           set -euo pipefail
           R="node dist/src/cli/main.js"
@@ -58,6 +61,23 @@ jobs:
           $R doctor --no-notify || true
           $R show "CI smoke test" --json
           [[ $state == sent ]]
+
+      # Compile the Swift notifier with the runner's Command Line Tools, sign it, and run it.
+      - name: Remind.app builds, is signed and runs
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module -e "
+            const m = await import('./dist/src/platform/macos-app.js');
+            const r = m.installMacApp();
+            console.log(r);
+            if (!m.macAppInstalled()) process.exit(1);
+          "
+          app="$HOME/Library/Application Support/remind/Remind.app"
+          codesign --verify --verbose "$app"
+          plutil -lint "$app/Contents/Info.plist"
+          "$app/Contents/MacOS/remind-notifier" status || echo "(status needs a logged-in session; build and signature are what this step checks)"
 
       - name: uninstall
         if: always() && matrix.os != 'ubuntu-latest'

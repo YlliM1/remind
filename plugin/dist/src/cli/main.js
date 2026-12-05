@@ -133,7 +133,7 @@ function multi(ctx, ids, verb, op, humanFor) {
 function previewJson(row, tz, presets) {
     const n = previewNotification(row, tz, presets);
     if (n && !supportsButtons())
-        n.actions = []; // macOS/Windows notifications have no buttons yet
+        n.actions = []; // Windows, and macOS without Remind.app, have no buttons yet
     return {
         will_notify: n !== null,
         summary: n?.summary ?? null,

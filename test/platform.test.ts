@@ -103,7 +103,7 @@ test('Windows launcher runs node hidden with quoted paths', () => {
   assert.ok(vbs.includes('\r\n'), 'CRLF line endings');
 });
 
-test('macOS and Windows previews show no buttons; Linux does', () => {
+test('previews without Remind.app on macOS, and on Windows, show no buttons; Linux does', () => {
   for (const [os, buttons] of [['linux', ['Done', 'Snooze 1h', 'Tomorrow 9:00']], ['darwin', []], ['win32', []]] as const) {
     const { run } = asUser(os);
     const r = run('add', 'Preview me', '--at', '+1h', '--no-git');

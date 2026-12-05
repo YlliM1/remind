@@ -128,15 +128,21 @@ remind --help
 - Reminders are saved in one local SQLite file.
 - A timer runs every minute (systemd on Linux, launchd on macOS, Task Scheduler on
   Windows) and sends a notification for anything due — even when the assistant is closed.
-- On Linux, notifications have **Resume**, **Done** and snooze buttons (default 1h and
+- On Linux and macOS, notifications have **Resume**, **Done** and snooze buttons (default 1h and
   tomorrow 9:00 — change with `remind config snooze 15m,1h,tomorrow`). **Resume** opens
   your terminal and continues the assistant conversation the reminder came from, with a
   short summary of what changed since (`remind config resume-mode fork` to continue in a
   copy instead). Reminders made inside [herdr](https://herdr.dev) resume in a new tab of the
-  same herdr workspace (`remind config resume-in auto|herdr|terminal`). On macOS and Windows
+  same herdr workspace (`remind config resume-in auto|herdr|terminal`). On Windows
   there are no buttons yet: use `remind resume <task>`
   or ask the assistant to "resume …".
-- Reminders stay on screen for 20 seconds (`remind config display 30s` to change it);
+- On macOS, setup builds a small background app, `Remind.app`, from source with the Xcode
+  Command Line Tools (`xcode-select --install` if you don't have them; git usually installed
+  them already). macOS then asks once to allow notifications from **remind**, with no Script
+  Editor step, and the buttons work. Its reminders stay on screen until you dismiss them
+  (switch to banners in System Settings → Notifications → remind). Without the tools, remind
+  falls back to Script Editor notifications without buttons.
+- On Linux and Windows, reminders stay on screen for 20 seconds (`remind config display 30s` to change it);
   missed ones stay until you dismiss them.
 - Each reminder notifies once. If your computer was asleep or off, you get them as
   "missed" when you're back.
