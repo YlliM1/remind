@@ -77,6 +77,7 @@ jobs:
           app="$HOME/Library/Application Support/remind/Remind.app"
           codesign --verify --verbose "$app"
           plutil -lint "$app/Contents/Info.plist"
+          file "$app/Contents/Resources/AppIcon.icns" | grep -q "Mac OS X icon"
           "$app/Contents/MacOS/remind-notifier" status || echo "(status needs a logged-in session; build and signature are what this step checks)"
 
       - name: uninstall

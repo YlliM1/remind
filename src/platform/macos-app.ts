@@ -17,6 +17,8 @@ import { dataDir } from './paths.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 export const MAC_APP_SOURCE = path.join(ROOT, 'native', 'macos', 'RemindNotifier.swift');
+/** 1024×1024 icon; without one, notifications show macOS's blank placeholder icon. */
+export const MAC_APP_ICON = path.join(ROOT, 'native', 'macos', 'AppIcon.png');
 export const MAC_APP_BUNDLE_ID = 'com.remind.notifier';
 const EXECUTABLE = 'remind-notifier';
 const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
@@ -45,6 +47,7 @@ export function infoPlist(): string {
     ['CFBundleDisplayName', '<string>remind</string>'],
     ['CFBundleExecutable', `<string>${EXECUTABLE}</string>`],
     ['CFBundlePackageType', '<string>APPL</string>'],
+    ['CFBundleIconFile', '<string>AppIcon</string>'],
     ['CFBundleShortVersionString', '<string>1.0</string>'],
     ['CFBundleVersion', '<string>1</string>'],
     ['LSMinimumSystemVersion', '<string>11.0</string>'],
@@ -62,7 +65,24 @@ export function infoPlist(): string {
 
 /** Hash of what goes into the app; a different hash means it must be rebuilt. */
 export function macAppSourceHash(): string {
-  return createHash('sha256').update(fs.readFileSync(MAC_APP_SOURCE)).update('\0').update(infoPlist()).digest('hex').slice(0, 16);
+  return createHash('sha256').update(fs.readFileSync(MAC_APP_SOURCE)).update('\0').update(infoPlist())
+    .update('\0').update(fs.readFileSync(MAC_APP_ICON)).digest('hex').slice(0, 16);
+}
+
+/** Turn AppIcon.png into Resources/AppIcon.icns with macOS's own sips and iconutil. */
+function buildIcon(resources: string): void {
+  const iconset = path.join(resources, 'AppIcon.iconset');
+  fs.mkdirSync(iconset);
+  for (const size of [16, 32, 128, 256, 512]) {
+    for (const [scale, suffix] of [[1, ''], [2, '@2x']] as const) {
+      const px = String(size * scale);
+      const r = spawnSync('sips', ['-z', px, px, MAC_APP_ICON, '--out', path.join(iconset, `icon_${size}x${size}${suffix}.png`)], { encoding: 'utf8', timeout: 30_000 });
+      if (r.status !== 0) throw new Error(`could not size the Remind.app icon: ${(r.stderr || String(r.error ?? '')).trim().slice(0, 300)}`);
+    }
+  }
+  const r = spawnSync('iconutil', ['-c', 'icns', '-o', path.join(resources, 'AppIcon.icns'), iconset], { encoding: 'utf8', timeout: 30_000 });
+  fs.rmSync(iconset, { recursive: true, force: true });
+  if (r.status !== 0) throw new Error(`could not build the Remind.app icon: ${(r.stderr || String(r.error ?? '')).trim().slice(0, 300)}`);
 }
 
 export interface MacAppStatus {
@@ -119,6 +139,7 @@ export function installMacApp(): MacAppResult {
         throw new Error(`could not build Remind.app: ${(build.stderr || String(build.error ?? '')).trim().split('\n').slice(-3).join(' ').slice(0, 300)}`);
       }
       // Everything inside the bundle must be in place before signing, or the seal breaks.
+      buildIcon(path.join(stage, 'Contents', 'Resources'));
       fs.writeFileSync(path.join(stage, 'Contents', 'Resources', 'source-hash'), hash + '\n');
       const sign = spawnSync('codesign', ['--force', '--sign', '-', '--identifier', MAC_APP_BUNDLE_ID, stage], { encoding: 'utf8', timeout: 60_000 });
       if (sign.status !== 0) throw new Error(`could not sign Remind.app: ${(sign.stderr ?? '').trim().slice(0, 300)}`);

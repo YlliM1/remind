@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { appPayload, MacNotifier } from '../src/notifier/macos.js';
-import { infoPlist, installMacApp, MAC_APP_SOURCE } from '../src/platform/macos-app.js';
+import { infoPlist, installMacApp, MAC_APP_ICON, MAC_APP_SOURCE } from '../src/platform/macos-app.js';
 import type { Notification } from '../src/notifier/types.js';
 import { CLI, tmpDir } from './helpers.js';
 
@@ -55,6 +55,7 @@ test('Remind.app Info.plist: background app, alert style, bundle id', () => {
   assert.match(plist, /<key>LSUIElement<\/key>\s*<true\/>/);
   assert.match(plist, /<key>NSUserNotificationAlertStyle<\/key>\s*<string>alert<\/string>/);
   assert.match(plist, /<key>CFBundleExecutable<\/key>\s*<string>remind-notifier<\/string>/);
+  assert.match(plist, /<key>CFBundleIconFile<\/key>\s*<string>AppIcon<\/string>/, 'without an icon, notifications show a blank one');
 });
 
 test('the Swift source ships with the program and handles every button the CLI makes', () => {
@@ -62,6 +63,7 @@ test('the Swift source ships with the program and handles every button the CLI m
   for (const s of ['"resume"', '"done"', '"snooze:"', '"send"', '"status"', '"authorize"', '--preset']) assert.ok(src.includes(s), s);
   const pluginCopy = path.resolve(CLI, '../../../../plugin/native/macos/RemindNotifier.swift');
   assert.equal(fs.readFileSync(pluginCopy, 'utf8'), src, 'plugin/ has the same Swift source');
+  assert.ok(fs.readFileSync(path.join(path.dirname(pluginCopy), 'AppIcon.png')).equals(fs.readFileSync(MAC_APP_ICON)), 'plugin/ has the icon');
 });
 
 test('installMacApp does nothing off macOS', { skip: process.platform === 'darwin' && 'real macOS' }, () => {
